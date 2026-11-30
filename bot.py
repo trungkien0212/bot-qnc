@@ -738,6 +738,16 @@ scheduler.start()
 print("Bot điều hành công ty QNC (Giao việc + Kho nút bấm + Báo giá + Bảo hành) đang chạy...")
 from http.server import HTTPServer, BaseHTTPRequestHandler
 import threading, os
-def keep_alive(): HTTPServer(('0.0.0.0', int(os.environ.get('PORT', 8080))), type('H', (BaseHTTPRequestHandler,), {'do_GET': lambda s: (s.send_response(200), s.end_headers(), s.wfile.write(b'OK'))})).serve_forever()
+class KeepAliveHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'OK')
+    def do_HEAD(self):
+        self.send_response(200)
+        self.end_headers()
+
+def keep_alive():
+    HTTPServer(('0.0.0.0', int(os.environ.get('PORT', 8080))), KeepAliveHandler).serve_forever() HTTPServer(('0.0.0.0', int(os.environ.get('PORT', 8080))), type('H', (BaseHTTPRequestHandler,), {'do_GET': lambda s: (s.send_response(200), s.end_headers(), s.wfile.write(b'OK'))})).serve_forever()
 threading.Thread(target=keep_alive, daemon=True).start()
 bot.infinity_polling()
