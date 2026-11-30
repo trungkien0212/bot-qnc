@@ -1,0 +1,5 @@
+pyTelegramBotAPI
+apscheduler
+pytz
+pandas
+openpyxl
