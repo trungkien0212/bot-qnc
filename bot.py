@@ -1,6 +1,9 @@
 import os
+import re
 import math
 import sqlite3
+import threading
+from http.server import HTTPServer, BaseHTTPRequestHandler
 import pandas as pd
 import telebot
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
@@ -9,16 +12,6 @@ from datetime import datetime
 import pytz
 
 # ================= CẤU HÌNH =================
-import socket
-import sys
-
-# Khóa cổng mạng nội bộ để đảm bảo chỉ có 1 con bot chạy duy nhất (không bị gửi tin nhắn đúp)
-try:
-    lock_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    lock_socket.bind(("127.0.0.1", 47291))
-except socket.error:
-    print("Bot dang chay roi, thoat tien trinh trung lap!")
-    sys.exit(0)
 BOT_TOKEN = "9016484143:AAGNjZRss_6V4yK1J6ah4Q99Fsya4X5Qe1U"
 GROUP_CHAT_ID = -1001929860295
 TIMEZONE = pytz.timezone('Asia/Ho_Chi_Minh')
@@ -43,7 +36,6 @@ init_inventory_excel()
 def load_inventory_df():
     df = pd.read_excel(INVENTORY_FILE)
     df.columns = [str(col).strip() for col in df.columns]
-    
     df['TonKho'] = pd.to_numeric(df['TonKho'], errors='coerce').fillna(0).astype(int)
     df['GiaBan'] = (
         df['GiaBan'].astype(str)
@@ -71,9 +63,21 @@ def init_db():
             status TEXT DEFAULT 'Chờ nhận việc',
             contacted INTEGER DEFAULT 0,
             created_at TEXT,
-            message_id INTEGER
+            message_id INTEGER,
+            has_photo INTEGER DEFAULT 0,
+            location_url TEXT DEFAULT ''
         )
     ''')
+    # Tự động nâng cấp cột mới nếu database cũ đã tồn tại
+    for col_sql in [
+        "ALTER TABLE tasks ADD COLUMN has_photo INTEGER DEFAULT 0",
+        "ALTER TABLE tasks ADD COLUMN location_url TEXT DEFAULT ''"
+    ]:
+        try:
+            c.execute(col_sql)
+        except sqlite3.OperationalError:
+            pass
+
     c.execute('''
         CREATE TABLE IF NOT EXISTS warranties (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -132,19 +136,33 @@ def build_inventory_menu(page=0, per_page=10):
 # ================= GIAO DIỆN THẺ GIAO VIỆC =================
 def build_task_text(task_id):
     c = db.cursor()
-    c.execute("SELECT id, assignee, content, customer_info, status, contacted, created_at FROM tasks WHERE id=?", (task_id,))
+    c.execute(
+        "SELECT id, assignee, content, customer_info, status, contacted, created_at, has_photo, location_url FROM tasks WHERE id=?",
+        (task_id,)
+    )
     row = c.fetchone()
     if not row:
         return ""
     
-    t_id, assignee, content, customer, status, contacted, created_at = row
+    t_id, assignee, content, customer, status, contacted, created_at, has_photo, location_url = row
     contact_str = "✅ Đã liên hệ khách" if contacted == 1 else "⏳ Chưa liên hệ khách"
     
     status_icon = "🔴"
     if status == "Đang xử lý":
         status_icon = "🟡"
+    elif status == "Chờ ảnh & vị trí":
+        status_icon = "📸"
     elif status == "Hoàn thành":
         status_icon = "🟢"
+
+    evidence_lines = ""
+    if status in ["Chờ ảnh & vị trí", "Hoàn thành"] or has_photo == 1 or location_url:
+        photo_str = "✅ Đã gửi" if has_photo == 1 else "⏳ Chưa gửi"
+        loc_str = f"<a href='{location_url}'>Xem bản đồ GPS</a>" if location_url else "⏳ Chưa gửi"
+        evidence_lines = (
+            f"\n📷 <b>Ảnh nghiệm thu:</b> {photo_str}"
+            f"\n📍 <b>Vị trí thực tế:</b> {loc_str}"
+        )
 
     return (
         f"📋 <b>PHIẾU GIAO VIỆC #{t_id}</b>\n"
@@ -154,7 +172,8 @@ def build_task_text(task_id):
         f"🏢 <b>Khách hàng:</b> {customer}\n"
         f"🕒 <b>Thời gian giao:</b> {created_at}\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"📞 <b>Tình trạng LH:</b> {contact_str}\n"
+        f"📞 <b>Tình trạng LH:</b> {contact_str}"
+        f"{evidence_lines}\n"
         f"{status_icon} <b>Trạng thái:</b> <b>{status}</b>"
     )
 
@@ -173,7 +192,7 @@ def build_task_keyboard(task_id):
         buttons.append(InlineKeyboardButton("✅ Nhận việc", callback_data=f"task_accept_{task_id}"))
     if contacted == 0 and status != "Hoàn thành":
         buttons.append(InlineKeyboardButton("📞 Đã LH khách", callback_data=f"task_contact_{task_id}"))
-    if status != "Hoàn thành":
+    if status not in ["Hoàn thành", "Chờ ảnh & vị trí"]:
         buttons.append(InlineKeyboardButton("🎉 Hoàn thành", callback_data=f"task_done_{task_id}"))
         
     if buttons:
@@ -238,6 +257,75 @@ def build_warranty_keyboard(bh_id):
     markup.add(*buttons)
     return markup
 
+# ================= HÀM HỖ TRỢ XÁC ĐỊNH PHIẾU NGHIỆM THU =================
+def resolve_task_for_evidence(message):
+    c = db.cursor()
+    # 1. Tìm mã #12 trong chú thích ảnh hoặc tin nhắn được Reply
+    search_sources = []
+    if message.caption:
+        search_sources.append(message.caption)
+    if message.reply_to_message:
+        if message.reply_to_message.text:
+            search_sources.append(message.reply_to_message.text)
+        if message.reply_to_message.caption:
+            search_sources.append(message.reply_to_message.caption)
+
+    for text in search_sources:
+        match = re.search(r'#(\d+)', text)
+        if match:
+            t_id = int(match.group(1))
+            c.execute("SELECT id FROM tasks WHERE id=? AND status != 'Hoàn thành'", (t_id,))
+            if c.fetchone():
+                return t_id
+
+    # 2. Nếu không ghi #mã, tự tìm phiếu đang ở trạng thái 'Chờ ảnh & vị trí'
+    username = f"@{message.from_user.username}" if message.from_user.username else ""
+    if username:
+        c.execute("SELECT id FROM tasks WHERE status='Chờ ảnh & vị trí' AND assignee LIKE ? ORDER BY id DESC LIMIT 1", (f"%{username}%",))
+        row = c.fetchone()
+        if row:
+            return row[0]
+
+    c.execute("SELECT id FROM tasks WHERE status='Chờ ảnh & vị trí' ORDER BY id DESC LIMIT 1")
+    row = c.fetchone()
+    return row[0] if row else None
+
+def check_and_finalize_task(chat_id, task_id, sender_name):
+    c = db.cursor()
+    c.execute("SELECT has_photo, location_url, message_id, content FROM tasks WHERE id=?", (task_id,))
+    row = c.fetchone()
+    if not row:
+        return
+    has_photo, location_url, card_msg_id, content = row
+
+    if has_photo == 1 and location_url:
+        c.execute("UPDATE tasks SET status='Hoàn thành', contacted=1 WHERE id=?", (task_id,))
+        db.commit()
+        bot.send_message(
+            chat_id,
+            f"🎉 <b>ĐÃ NGHIỆM THU ĐỦ ẢNH & VỊ TRÍ!</b>\n"
+            f"Phiếu việc <b>#{task_id}</b> ({content}) đã được <b>{sender_name}</b> hoàn thành xuất sắc!"
+        )
+    else:
+        db.commit()
+        missing = "📍 <b>Vị trí GPS</b>" if has_photo == 1 else "📷 <b>Ảnh chụp nghiệm thu</b>"
+        bot.send_message(
+            chat_id,
+            f"⏳ Đã ghi nhận bằng chứng cho phiếu <b>#{task_id}</b>. Vui lòng gửi nốt {missing} (kèm chú thích <code>#{task_id}</code>) để hoàn tất!"
+        )
+
+    # Cập nhật lại thẻ giao việc gốc
+    if card_msg_id:
+        try:
+            bot.edit_message_text(
+                chat_id=chat_id,
+                message_id=card_msg_id,
+                text=build_task_text(task_id),
+                reply_markup=build_task_keyboard(task_id)
+            )
+        except Exception:
+            pass
+
 # ================= CÁC LỆNH CỦA BOT =================
 
 @bot.message_handler(commands=['id'])
@@ -248,8 +336,9 @@ def get_chat_id(message):
 def send_help(message):
     help_text = (
         "🤖 <b>TRỢ LÝ ĐIỀU HÀNH CÔNG TY QNC</b>\n\n"
-        "1️⃣ <b>Giao việc & Theo dõi:</b>\n"
+        "1️⃣ <b>Giao việc & Nghiệm thu:</b>\n"
         "• Giao việc: <code>/giaoviec @username / Nội dung / Khách hàng</code>\n"
+        "• Hoàn thành: Bấm nút <b>🎉 Hoàn thành</b> -> gửi <b>Ảnh + Vị trí GPS</b> kèm <code>#mã_việc</code>\n"
         "• Việc chưa xong: <code>/danhsach</code>\n\n"
         "2️⃣ <b>Quản lý Bảo hành / Sửa chữa:</b>\n"
         "• Tạo phiếu: <code>/baohanh Tên-SĐT khách / Tên máy (SN) / Lỗi</code>\n"
@@ -313,6 +402,31 @@ def list_pending_tasks(message):
         msg += f"• <b>#{t_id}</b> ({assignee}): {content} — <i>[{status} | {lh}]</i>\n"
         
     bot.reply_to(message, msg)
+
+# --- NHẬN ẢNH NGHIỆM THU & VỊ TRÍ GPS ---
+@bot.message_handler(content_types=['photo'])
+def handle_completion_photo(message):
+    task_id = resolve_task_for_evidence(message)
+    if not task_id:
+        return
+    c = db.cursor()
+    c.execute("UPDATE tasks SET has_photo=1 WHERE id=?", (task_id,))
+    sender = f"@{message.from_user.username}" if message.from_user.username else message.from_user.first_name
+    check_and_finalize_task(message.chat.id, task_id, sender)
+
+@bot.message_handler(content_types=['location'])
+def handle_completion_location(message):
+    task_id = resolve_task_for_evidence(message)
+    if not task_id:
+        return
+    lat = message.location.latitude
+    lon = message.location.longitude
+    maps_url = f"https://www.google.com/maps?q={lat},{lon}"
+    
+    c = db.cursor()
+    c.execute("UPDATE tasks SET location_url=? WHERE id=?", (maps_url, task_id))
+    sender = f"@{message.from_user.username}" if message.from_user.username else message.from_user.first_name
+    check_and_finalize_task(message.chat.id, task_id, sender)
 
 # --- 2. LỆNH BẢO HÀNH (/baohanh & /checkbh) ---
 @bot.message_handler(commands=['baohanh'])
@@ -419,7 +533,7 @@ def check_inventory(message):
             )
         bot.reply_to(message, msg)
     except Exception as e:
-        bot.reply_to(message, f"⚠️ Lỗi đọc file kho: <code>{e}</code>\n<i>(Lưu ý: Hãy đóng file kho_hang.xlsx nếu đang mở trên Excel)</i>")
+        bot.reply_to(message, f"⚠️ Lỗi đọc file kho: <code>{e}</code>")
 
 # --- 4. LỆNH TẠO BÁO GIÁ NHANH (/baogia) ---
 @bot.message_handler(commands=['baogia'])
@@ -602,9 +716,15 @@ def handle_callbacks(call):
             c.execute("UPDATE tasks SET contacted=1 WHERE id=?", (item_id,))
             bot.answer_callback_query(call.id, "Đã cập nhật: Đã liên hệ khách!")
         elif action == "done":
-            c.execute("UPDATE tasks SET status='Hoàn thành', contacted=1 WHERE id=?", (item_id,))
-            bot.answer_callback_query(call.id, "Chúc mừng! Công việc đã hoàn thành.")
-            bot.send_message(call.message.chat.id, f"✅ Phiếu việc <b>#{item_id}</b> đã được <b>{user_click}</b> xác nhận hoàn thành!")
+            c.execute("UPDATE tasks SET status='Chờ ảnh & vị trí' WHERE id=?", (item_id,))
+            bot.answer_callback_query(call.id, "Vui lòng gửi ảnh & vị trí GPS để hoàn tất!")
+            bot.send_message(
+                call.message.chat.id,
+                f"📸 <b>YÊU CẦU NGHIỆM THU PHIẾU #{item_id}:</b>\n"
+                f"{user_click} vui lòng gửi lên nhóm:\n"
+                f"1️⃣ <b>Ảnh chụp nghiệm thu công việc</b> (kèm chú thích <code>#{item_id}</code>)\n"
+                f"2️⃣ <b>Vị trí thực tế (Location)</b> để hệ thống xác nhận hoàn thành!"
+            )
 
         db.commit()
         bot.edit_message_text(
@@ -710,6 +830,8 @@ def check_overdue_tasks():
         t_id, assignee, content, status, contacted = r
         if status == "Chờ nhận việc":
             alert_lines.append(f"⚠️ Việc <b>#{t_id}</b> ({content}): {assignee} <b>chưa bấm Nhận việc!</b>")
+        elif status == "Chờ ảnh & vị trí":
+            alert_lines.append(f"📸 Việc <b>#{t_id}</b> ({content}): {assignee} <b>chưa gửi đủ Ảnh & Vị trí GPS nghiệm thu!</b>")
         elif contacted == 0:
             alert_lines.append(f"📞 Việc <b>#{t_id}</b> ({content}): {assignee} <b>chưa xác nhận liên hệ khách!</b>")
             
@@ -735,9 +857,8 @@ def end_of_day_report():
     )
 
 scheduler.start()
-print("Bot điều hành công ty QNC (Giao việc + Kho nút bấm + Báo giá + Bảo hành) đang chạy...")
-from http.server import HTTPServer, BaseHTTPRequestHandler
-import threading, os
+
+# ================= WEB GIẢ LẬP GIỮ RENDER 24/24 =================
 class KeepAliveHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
@@ -748,6 +869,9 @@ class KeepAliveHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
 def keep_alive():
-    HTTPServer(('0.0.0.0', int(os.environ.get('PORT', 8080))), KeepAliveHandler).serve_forever() HTTPServer(('0.0.0.0', int(os.environ.get('PORT', 8080))), type('H', (BaseHTTPRequestHandler,), {'do_GET': lambda s: (s.send_response(200), s.end_headers(), s.wfile.write(b'OK'))})).serve_forever()
+    HTTPServer(('0.0.0.0', int(os.environ.get('PORT', 8080))), KeepAliveHandler).serve_forever()
+
 threading.Thread(target=keep_alive, daemon=True).start()
+
+print("Bot điều hành công ty QNC (Giao việc + Nghiệm thu Ảnh/GPS + Kho + Báo giá + Bảo hành) đang chạy...")
 bot.infinity_polling()
