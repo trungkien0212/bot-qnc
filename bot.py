@@ -1,877 +1,497 @@
 import os
-import re
-import math
-import sqlite3
+import time
 import threading
-from http.server import HTTPServer, BaseHTTPRequestHandler
-import pandas as pd
-import telebot
-from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
-from apscheduler.schedulers.background import BackgroundScheduler
+import sqlite3
 from datetime import datetime
 import pytz
+import requests
+import pandas as pd
+from flask import Flask
+import telebot
+from telebot import types
+from apscheduler.schedulers.background import BackgroundScheduler
 
-# ================= CẤU HÌNH =================
-BOT_TOKEN = "9016484143:AAGNjZRss_6V4yK1J6ah4Q99Fsya4X5Qe1U"
-GROUP_CHAT_ID = -1001929860295
-TIMEZONE = pytz.timezone('Asia/Ho_Chi_Minh')
-INVENTORY_FILE = 'kho_hang.xlsx'
+# ==============================================================================
+# 1. CẤU HÌNH HỆ THỐNG QNC (ĐIỀN THÔNG TIN CỦA BẠN VÀO ĐÂY HOẶC BIẾN MÔI TRƯỜNG RENDER)
+# ==============================================================================
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "DAN_BOT_TOKEN_CUA_BAN_VAO_DAY")
+GAS_URL = os.environ.get("GAS_URL", "DAN_LINK_GOOGLE_APPS_SCRIPT_WEB_APP_VAO_DAY")
+GROUP_CHAT_ID = os.environ.get("GROUP_CHAT_ID", "")  # VD: "-100123456789" (để gửi nhắc giờ làm việc)
+
+TZ = pytz.timezone("Asia/Ho_Chi_Minh")
+DB_FILE = "qnc_bot.db"
+LOCAL_EXCEL_FILES = ["kho_hang.xlsx", "danh sách.xlsx"]
 
 bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML")
 
-# ================= KHỞI TẠO & ĐỌC FILE EXCEL KHO AN TOÀN =================
-def init_inventory_excel():
-    if not os.path.exists(INVENTORY_FILE):
-        sample_data = [
-            {"MaSP": "CAM01", "TenSP": "Camera Dahua IP 2MP ngoài trời", "TonKho": 15, "GiaBan": 850000, "DonVi": "Cái", "GhiChu": "Kệ A1 - Bảo hành 24T"},
-            {"MaSP": "SSD512", "TenSP": "Ổ cứng SSD 512GB NVMe", "TonKho": 8, "GiaBan": 950000, "DonVi": "Cái", "GhiChu": "Tủ kính 2 - Bảo hành 36T"},
-            {"MaSP": "IN2900", "TenSP": "Máy in Canon LBP 2900", "TonKho": 0, "GiaBan": 3850000, "DonVi": "Cái", "GhiChu": "Đang về hàng"},
-            {"MaSP": "CAPMANG", "TenSP": "Dây cáp mạng Cat6 (Thùng 305m)", "TonKho": 4, "GiaBan": 1650000, "DonVi": "Thùng", "GhiChu": "Kho tầng 1"}
-        ]
-        df = pd.DataFrame(sample_data)
-        df.to_excel(INVENTORY_FILE, index=False)
+# ==============================================================================
+# 2. WEB SERVER GIỮ KẾT NỐI 24/7 TRÊN RENDER (TRÁNH LỖI 501/503 UPTIMEROBOT)
+# ==============================================================================
+app = Flask(__name__)
 
-init_inventory_excel()
+@app.route("/", methods=["GET", "HEAD"])
+def health_check():
+    return "QNC Telegram Bot is running 24/7!", 200
 
-def load_inventory_df():
-    df = pd.read_excel(INVENTORY_FILE)
-    df.columns = [str(col).strip() for col in df.columns]
-    df['TonKho'] = pd.to_numeric(df['TonKho'], errors='coerce').fillna(0).astype(int)
-    df['GiaBan'] = (
-        df['GiaBan'].astype(str)
-        .str.replace(r'[^\d]', '', regex=True)
-        .replace('', '0')
-        .astype(int)
-    )
-    df['MaSP'] = df['MaSP'].fillna('NO_CODE').astype(str).str.strip()
-    df['TenSP'] = df['TenSP'].fillna('Chưa đặt tên').astype(str).str.strip()
-    df['DonVi'] = df['DonVi'].fillna('Cái').astype(str).str.strip()
-    if 'GhiChu' not in df.columns:
-        df['GhiChu'] = ''
-    return df
+def run_web_server():
+    port = int(os.environ.get("PORT", 10000))
+    app.run(host="0.0.0.0", port=port)
 
-# ================= DATABASE (SQLite: Công việc + Bảo hành) =================
+# ==============================================================================
+# 3. CƠ SỞ DỮ LIỆU SQLITE (CÔNG VIỆC & BẢO HÀNH)
+# ==============================================================================
 def init_db():
-    conn = sqlite3.connect('tasks.db', check_same_thread=False)
+    conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
-    c.execute('''
+    c.execute("""
         CREATE TABLE IF NOT EXISTS tasks (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             assignee TEXT,
             content TEXT,
-            customer_info TEXT,
-            status TEXT DEFAULT 'Chờ nhận việc',
-            contacted INTEGER DEFAULT 0,
+            deadline TEXT,
+            status TEXT DEFAULT 'Chờ nhận',
+            customer_status TEXT DEFAULT 'Chưa liên hệ',
+            created_by TEXT,
             created_at TEXT,
-            message_id INTEGER,
-            has_photo INTEGER DEFAULT 0,
-            location_url TEXT DEFAULT ''
+            photo_id TEXT,
+            gps_location TEXT
         )
-    ''')
-    # Tự động nâng cấp cột mới nếu database cũ đã tồn tại
-    for col_sql in [
-        "ALTER TABLE tasks ADD COLUMN has_photo INTEGER DEFAULT 0",
-        "ALTER TABLE tasks ADD COLUMN location_url TEXT DEFAULT ''"
-    ]:
-        try:
-            c.execute(col_sql)
-        except sqlite3.OperationalError:
-            pass
-
-    c.execute('''
+    """)
+    c.execute("""
         CREATE TABLE IF NOT EXISTS warranties (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            customer_info TEXT,
-            device_info TEXT,
-            issue_desc TEXT,
-            status TEXT DEFAULT 'Mới tiếp nhận',
-            receiver TEXT,
-            created_at TEXT,
-            updated_at TEXT,
-            message_id INTEGER
+            customer_name TEXT,
+            phone TEXT,
+            product_name TEXT,
+            serial_no TEXT,
+            months INTEGER,
+            start_date TEXT,
+            note TEXT
         )
-    ''')
+    """)
     conn.commit()
-    return conn
+    conn.close()
 
-db = init_db()
+init_db()
 
-# ================= GIAO DIỆN CHỌN MÃ KHO (INLINE KEYBOARD) =================
-def build_inventory_menu(page=0, per_page=10):
-    df = load_inventory_df()
-    df = df[df['MaSP'] != 'NO_CODE'].reset_index(drop=True)
-    total_items = len(df)
-    if total_items == 0:
-        return "📦 File kho hiện đang trống!", None
-
-    total_pages = math.ceil(total_items / per_page)
-    page = max(0, min(page, total_pages - 1))
-    start = page * per_page
-    end = min(start + per_page, total_items)
-
-    markup = InlineKeyboardMarkup(row_width=2)
-    buttons = []
-    for idx in range(start, end):
-        row = df.iloc[idx]
-        ma = row['MaSP']
-        ten = row['TenSP']
-        ton = row['TonKho']
-        dot = "🟢" if ton > 0 else "🔴"
-        short_ten = (ten[:18] + "..") if len(ten) > 18 else ten
-        buttons.append(InlineKeyboardButton(f"{dot} {ma} - {short_ten}", callback_data=f"inv_view_{idx}_{page}"))
-
-    markup.add(*buttons)
-
-    nav_buttons = []
-    if page > 0:
-        nav_buttons.append(InlineKeyboardButton("◀️ Trang trước", callback_data=f"inv_page_{page - 1}"))
-    if page < total_pages - 1:
-        nav_buttons.append(InlineKeyboardButton("Trang sau ▶️", callback_data=f"inv_page_{page + 1}"))
-    if nav_buttons:
-        markup.row(*nav_buttons)
-
-    text = f"📦 <b>DANH MỤC KHO HÀNG NỘI BỘ</b> (Trang {page + 1}/{total_pages})\n<i>Bấm chọn mã sản phẩm bên dưới để xem tồn kho & giá:</i>"
-    return text, markup
-
-# ================= GIAO DIỆN THẺ GIAO VIỆC =================
-def build_task_text(task_id):
-    c = db.cursor()
-    c.execute(
-        "SELECT id, assignee, content, customer_info, status, contacted, created_at, has_photo, location_url FROM tasks WHERE id=?",
-        (task_id,)
-    )
-    row = c.fetchone()
-    if not row:
-        return ""
-    
-    t_id, assignee, content, customer, status, contacted, created_at, has_photo, location_url = row
-    contact_str = "✅ Đã liên hệ khách" if contacted == 1 else "⏳ Chưa liên hệ khách"
-    
-    status_icon = "🔴"
-    if status == "Đang xử lý":
-        status_icon = "🟡"
-    elif status == "Chờ ảnh & vị trí":
-        status_icon = "📸"
-    elif status == "Hoàn thành":
-        status_icon = "🟢"
-
-    evidence_lines = ""
-    if status in ["Chờ ảnh & vị trí", "Hoàn thành"] or has_photo == 1 or location_url:
-        photo_str = "✅ Đã gửi" if has_photo == 1 else "⏳ Chưa gửi"
-        loc_str = f"<a href='{location_url}'>Xem bản đồ GPS</a>" if location_url else "⏳ Chưa gửi"
-        evidence_lines = (
-            f"\n📷 <b>Ảnh nghiệm thu:</b> {photo_str}"
-            f"\n📍 <b>Vị trí thực tế:</b> {loc_str}"
-        )
-
-    return (
-        f"📋 <b>PHIẾU GIAO VIỆC #{t_id}</b>\n"
-        f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"👤 <b>Phụ trách:</b> {assignee}\n"
-        f"🛠 <b>Nội dung:</b> {content}\n"
-        f"🏢 <b>Khách hàng:</b> {customer}\n"
-        f"🕒 <b>Thời gian giao:</b> {created_at}\n"
-        f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"📞 <b>Tình trạng LH:</b> {contact_str}"
-        f"{evidence_lines}\n"
-        f"{status_icon} <b>Trạng thái:</b> <b>{status}</b>"
-    )
-
-def build_task_keyboard(task_id):
-    c = db.cursor()
-    c.execute("SELECT status, contacted FROM tasks WHERE id=?", (task_id,))
-    row = c.fetchone()
-    if not row:
-        return None
-    status, contacted = row
-
-    markup = InlineKeyboardMarkup(row_width=2)
-    buttons = []
-    
-    if status == "Chờ nhận việc":
-        buttons.append(InlineKeyboardButton("✅ Nhận việc", callback_data=f"task_accept_{task_id}"))
-    if contacted == 0 and status != "Hoàn thành":
-        buttons.append(InlineKeyboardButton("📞 Đã LH khách", callback_data=f"task_contact_{task_id}"))
-    if status not in ["Hoàn thành", "Chờ ảnh & vị trí"]:
-        buttons.append(InlineKeyboardButton("🎉 Hoàn thành", callback_data=f"task_done_{task_id}"))
-        
-    if buttons:
-        markup.add(*buttons)
-    return markup
-
-# ================= GIAO DIỆN THẺ BẢO HÀNH =================
-def build_warranty_text(bh_id):
-    c = db.cursor()
-    c.execute("SELECT id, customer_info, device_info, issue_desc, status, receiver, created_at, updated_at FROM warranties WHERE id=?", (bh_id,))
-    row = c.fetchone()
-    if not row:
-        return ""
-        
-    w_id, customer, device, issue, status, receiver, created_at, updated_at = row
-    
-    icon = "🆕"
-    if status == "Đang kiểm tra":
-        icon = "🔍"
-    elif status == "Gửi hãng / Chờ linh kiện":
-        icon = "🚚"
-    elif status == "Đã sửa xong":
-        icon = "✅"
-    elif status == "Đã trả khách":
-        icon = "🤝"
-
-    return (
-        f"🛡 <b>PHIẾU BẢO HÀNH #BH-{w_id}</b>\n"
-        f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"👤 <b>Khách hàng:</b> {customer}\n"
-        f"💻 <b>Thiết bị / SN:</b> {device}\n"
-        f"⚠️ <b>Tình trạng lỗi:</b> {issue}\n"
-        f"📥 <b>Người nhận:</b> {receiver} ({created_at})\n"
-        f"🔄 <b>Cập nhật cuối:</b> {updated_at}\n"
-        f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"{icon} <b>Trạng thái:</b> <b>{status}</b>"
-    )
-
-def build_warranty_keyboard(bh_id):
-    c = db.cursor()
-    c.execute("SELECT status FROM warranties WHERE id=?", (bh_id,))
-    row = c.fetchone()
-    if not row:
-        return None
-    status = row[0]
-
-    if status == "Đã trả khách":
-        return None
-
-    markup = InlineKeyboardMarkup(row_width=2)
-    buttons = []
-    
-    if status == "Mới tiếp nhận":
-        buttons.append(InlineKeyboardButton("🔍 Đang kiểm tra", callback_data=f"bh_check_{bh_id}"))
-    if status in ["Mới tiếp nhận", "Đang kiểm tra"]:
-        buttons.append(InlineKeyboardButton("🚚 Gửi hãng/Chờ LK", callback_data=f"bh_hang_{bh_id}"))
-    if status != "Đã sửa xong":
-        buttons.append(InlineKeyboardButton("✅ Đã sửa xong", callback_data=f"bh_fixed_{bh_id}"))
-    
-    buttons.append(InlineKeyboardButton("🤝 Đã trả khách", callback_data=f"bh_returned_{bh_id}"))
-    
-    markup.add(*buttons)
-    return markup
-
-# ================= HÀM HỖ TRỢ XÁC ĐỊNH PHIẾU NGHIỆM THU =================
-def resolve_task_for_evidence(message):
-    c = db.cursor()
-    # 1. Tìm mã #12 trong chú thích ảnh hoặc tin nhắn được Reply
-    search_sources = []
-    if message.caption:
-        search_sources.append(message.caption)
-    if message.reply_to_message:
-        if message.reply_to_message.text:
-            search_sources.append(message.reply_to_message.text)
-        if message.reply_to_message.caption:
-            search_sources.append(message.reply_to_message.caption)
-
-    for text in search_sources:
-        match = re.search(r'#(\d+)', text)
-        if match:
-            t_id = int(match.group(1))
-            c.execute("SELECT id FROM tasks WHERE id=? AND status != 'Hoàn thành'", (t_id,))
-            if c.fetchone():
-                return t_id
-
-    # 2. Nếu không ghi #mã, tự tìm phiếu đang ở trạng thái 'Chờ ảnh & vị trí'
-    username = f"@{message.from_user.username}" if message.from_user.username else ""
-    if username:
-        c.execute("SELECT id FROM tasks WHERE status='Chờ ảnh & vị trí' AND assignee LIKE ? ORDER BY id DESC LIMIT 1", (f"%{username}%",))
-        row = c.fetchone()
-        if row:
-            return row[0]
-
-    c.execute("SELECT id FROM tasks WHERE status='Chờ ảnh & vị trí' ORDER BY id DESC LIMIT 1")
-    row = c.fetchone()
-    return row[0] if row else None
-
-def check_and_finalize_task(chat_id, task_id, sender_name):
-    c = db.cursor()
-    c.execute("SELECT has_photo, location_url, message_id, content FROM tasks WHERE id=?", (task_id,))
-    row = c.fetchone()
-    if not row:
-        return
-    has_photo, location_url, card_msg_id, content = row
-
-    if has_photo == 1 and location_url:
-        c.execute("UPDATE tasks SET status='Hoàn thành', contacted=1 WHERE id=?", (task_id,))
-        db.commit()
-        bot.send_message(
-            chat_id,
-            f"🎉 <b>ĐÃ NGHIỆM THU ĐỦ ẢNH & VỊ TRÍ!</b>\n"
-            f"Phiếu việc <b>#{task_id}</b> ({content}) đã được <b>{sender_name}</b> hoàn thành xuất sắc!"
-        )
-    else:
-        db.commit()
-        missing = "📍 <b>Vị trí GPS</b>" if has_photo == 1 else "📷 <b>Ảnh chụp nghiệm thu</b>"
-        bot.send_message(
-            chat_id,
-            f"⏳ Đã ghi nhận bằng chứng cho phiếu <b>#{task_id}</b>. Vui lòng gửi nốt {missing} (kèm chú thích <code>#{task_id}</code>) để hoàn tất!"
-        )
-
-    # Cập nhật lại thẻ giao việc gốc
-    if card_msg_id:
+# ==============================================================================
+# 4. ĐỒNG BỘ DỮ LIỆU KHO TỪ GOOGLE SHEETS (CLOUD) -> EXCEL CỤC BỘ
+# ==============================================================================
+def lay_du_lieu_kho():
+    """Đọc dữ liệu kho mới nhất từ Google Apps Script; tự lưu dự phòng ra file Excel."""
+    if GAS_URL and GAS_URL.startswith("https://script.google.com/"):
         try:
-            bot.edit_message_text(
-                chat_id=chat_id,
-                message_id=card_msg_id,
-                text=build_task_text(task_id),
-                reply_markup=build_task_keyboard(task_id)
-            )
-        except Exception:
-            pass
+            res = requests.get(f"{GAS_URL}?action=getKho&t={int(time.time())}", timeout=12)
+            data = res.json()
+            if data.get("status") == "ok" and isinstance(data.get("inventory"), list) and len(data["inventory"]) > 0:
+                df = pd.DataFrame(data["inventory"])
+                for col in ["MaSP", "TenSP", "TonKho", "GiaBan", "DonVi", "GhiChu"]:
+                    if col not in df.columns:
+                        df[col] = ""
+                df["MaSP"] = df["MaSP"].fillna("").astype(str).str.strip().str.upper()
+                df["TenSP"] = df["TenSP"].fillna("").astype(str).str.strip()
+                df["TonKho"] = pd.to_numeric(df["TonKho"], errors="coerce").fillna(0).astype(int)
+                df["GiaBan"] = pd.to_numeric(df["GiaBan"], errors="coerce").fillna(0).astype(int)
+                df["DonVi"] = df["DonVi"].fillna("Cái").astype(str).str.strip()
+                df["GhiChu"] = df["GhiChu"].fillna("").astype(str).str.strip()
+                df = df[(df["MaSP"] != "") | (df["TenSP"] != "")]
 
-# ================= CÁC LỆNH CỦA BOT =================
-
-@bot.message_handler(commands=['id'])
-def get_chat_id(message):
-    bot.reply_to(message, f"Chat ID của nhóm này là: <code>{message.chat.id}</code>")
-
-@bot.message_handler(commands=['start', 'help'])
-def send_help(message):
-    help_text = (
-        "🤖 <b>TRỢ LÝ ĐIỀU HÀNH CÔNG TY QNC</b>\n\n"
-        "1️⃣ <b>Giao việc & Nghiệm thu:</b>\n"
-        "• Giao việc: <code>/giaoviec @username / Nội dung / Khách hàng</code>\n"
-        "• Hoàn thành: Bấm nút <b>🎉 Hoàn thành</b> -> gửi <b>Ảnh + Vị trí GPS</b> kèm <code>#mã_việc</code>\n"
-        "• Việc chưa xong: <code>/danhsach</code>\n\n"
-        "2️⃣ <b>Quản lý Bảo hành / Sửa chữa:</b>\n"
-        "• Tạo phiếu: <code>/baohanh Tên-SĐT khách / Tên máy (SN) / Lỗi</code>\n"
-        "• Tra cứu BH: <code>/checkbh</code> hoặc <code>/checkbh 0905</code>\n\n"
-        "3️⃣ <b>Kho hàng & Báo giá nhanh:</b>\n"
-        "• Chọn mã kho: <code>/kho</code> (hiện nút bấm danh sách)\n"
-        "• Báo giá: <code>/baogia Tên khách / MãSP1:SL, MãSP2:SL</code>\n"
-        "• Cập nhật kho: Gửi file <code>kho_hang.xlsx</code> vào nhóm."
-    )
-    bot.reply_to(message, help_text)
-
-# --- 1. LỆNH GIAO VIỆC ---
-@bot.message_handler(commands=['giaoviec'])
-def assign_task(message):
-    try:
-        raw_text = message.text.replace('/giaoviec', '', 1).strip()
-        parts = [p.strip() for p in raw_text.split('/', 2)]
-        
-        if len(parts) < 2:
-            bot.reply_to(message, "⚠️ Sai cú pháp! Nhập:\n<code>/giaoviec @nhanvien / Nội dung việc / Tên-SĐT khách</code>")
-            return
-            
-        assignee = parts[0]
-        content = parts[1]
-        customer_info = parts[2] if len(parts) > 2 else "Nội bộ / Không có"
-        now_str = datetime.now(TIMEZONE).strftime("%H:%M %d/%m/%Y")
-        
-        c = db.cursor()
-        c.execute(
-            "INSERT INTO tasks (assignee, content, customer_info, created_at) VALUES (?, ?, ?, ?)",
-            (assignee, content, customer_info, now_str)
-        )
-        task_id = c.lastrowid
-        db.commit()
-        
-        sent_msg = bot.send_message(
-            message.chat.id,
-            build_task_text(task_id),
-            reply_markup=build_task_keyboard(task_id)
-        )
-        
-        c.execute("UPDATE tasks SET message_id=? WHERE id=?", (sent_msg.message_id, task_id))
-        db.commit()
-    except Exception as e:
-        bot.reply_to(message, f"Có lỗi xảy ra: {e}")
-
-@bot.message_handler(commands=['danhsach'])
-def list_pending_tasks(message):
-    c = db.cursor()
-    c.execute("SELECT id, assignee, content, status, contacted FROM tasks WHERE status != 'Hoàn thành'")
-    rows = c.fetchall()
-    
-    if not rows:
-        bot.reply_to(message, "🎉 Tuyệt vời! Hiện tại không còn công việc nào tồn đọng.")
-        return
-        
-    msg = "📊 <b>DANH SÁCH CÔNG VIỆC CHƯA HOÀN THÀNH:</b>\n\n"
-    for r in rows:
-        t_id, assignee, content, status, contacted = r
-        lh = "Đã LH" if contacted == 1 else "Chưa LH"
-        msg += f"• <b>#{t_id}</b> ({assignee}): {content} — <i>[{status} | {lh}]</i>\n"
-        
-    bot.reply_to(message, msg)
-
-# --- NHẬN ẢNH NGHIỆM THU & VỊ TRÍ GPS ---
-@bot.message_handler(content_types=['photo'])
-def handle_completion_photo(message):
-    task_id = resolve_task_for_evidence(message)
-    if not task_id:
-        return
-    c = db.cursor()
-    c.execute("UPDATE tasks SET has_photo=1 WHERE id=?", (task_id,))
-    sender = f"@{message.from_user.username}" if message.from_user.username else message.from_user.first_name
-    check_and_finalize_task(message.chat.id, task_id, sender)
-
-@bot.message_handler(content_types=['location'])
-def handle_completion_location(message):
-    task_id = resolve_task_for_evidence(message)
-    if not task_id:
-        return
-    lat = message.location.latitude
-    lon = message.location.longitude
-    maps_url = f"https://www.google.com/maps?q={lat},{lon}"
-    
-    c = db.cursor()
-    c.execute("UPDATE tasks SET location_url=? WHERE id=?", (maps_url, task_id))
-    sender = f"@{message.from_user.username}" if message.from_user.username else message.from_user.first_name
-    check_and_finalize_task(message.chat.id, task_id, sender)
-
-# --- 2. LỆNH BẢO HÀNH (/baohanh & /checkbh) ---
-@bot.message_handler(commands=['baohanh'])
-def create_warranty(message):
-    try:
-        raw_text = message.text.replace('/baohanh', '', 1).strip()
-        parts = [p.strip() for p in raw_text.split('/', 2)]
-        
-        if len(parts) < 3:
-            bot.reply_to(
-                message,
-                "⚠️ Sai cú pháp bảo hành! Hãy nhập đủ 3 phần:\n"
-                "<code>/baohanh Tên-SĐT khách / Tên thiết bị (SN) / Tình trạng lỗi</code>\n"
-                "<i>Ví dụ:</i> <code>/baohanh Anh Minh 0905112233 / Laptop Dell 3510 / Không lên nguồn</code>"
-            )
-            return
-            
-        customer_info, device_info, issue_desc = parts[0], parts[1], parts[2]
-        receiver = f"@{message.from_user.username}" if message.from_user.username else message.from_user.first_name
-        now_str = datetime.now(TIMEZONE).strftime("%H:%M %d/%m/%Y")
-        
-        c = db.cursor()
-        c.execute(
-            "INSERT INTO warranties (customer_info, device_info, issue_desc, receiver, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (customer_info, device_info, issue_desc, receiver, now_str, now_str)
-        )
-        bh_id = c.lastrowid
-        db.commit()
-        
-        sent_msg = bot.send_message(
-            message.chat.id,
-            build_warranty_text(bh_id),
-            reply_markup=build_warranty_keyboard(bh_id)
-        )
-        
-        c.execute("UPDATE warranties SET message_id=? WHERE id=?", (sent_msg.message_id, bh_id))
-        db.commit()
-    except Exception as e:
-        bot.reply_to(message, f"Có lỗi xảy ra: {e}")
-
-@bot.message_handler(commands=['checkbh'])
-def check_warranty(message):
-    keyword = message.text.replace('/checkbh', '', 1).strip()
-    c = db.cursor()
-    
-    if not keyword:
-        c.execute("SELECT id, customer_info, device_info, status, created_at FROM warranties WHERE status != 'Đã trả khách'")
-        rows = c.fetchall()
-        if not rows:
-            bot.reply_to(message, "🎉 Hiện không có máy bảo hành nào tồn đọng tại công ty.")
-            return
-        msg = "🛡 <b>DANH SÁCH MÁY BẢO HÀNH CHƯA TRẢ KHÁCH:</b>\n\n"
-        for r in rows:
-            msg += f"• <b>#BH-{r[0]}</b> | {r[1]} | {r[2]}\n   └ <i>[{r[3]}]</i> (Nhận: {r[4]})\n"
-        bot.reply_to(message, msg)
-    else:
-        like_kw = f"%{keyword}%"
-        c.execute(
-            "SELECT id, customer_info, device_info, issue_desc, status, created_at FROM warranties WHERE customer_info LIKE ? OR device_info LIKE ? OR id LIKE ?",
-            (like_kw, like_kw, like_kw)
-        )
-        rows = c.fetchall()
-        if not rows:
-            bot.reply_to(message, f"❌ Không tìm thấy lịch sử bảo hành nào khớp với: <b>{keyword}</b>")
-            return
-        msg = f"🔎 <b>KẾT QUẢ TRA CỨU BẢO HÀNH ('{keyword}'):</b>\n\n"
-        for r in rows[-10:]:
-            msg += f"• <b>#BH-{r[0]}</b> | {r[1]} | <b>{r[2]}</b>\n   └ Lỗi: {r[3]} — <b>[{r[4]}]</b> ({r[5]})\n"
-        bot.reply_to(message, msg)
-
-# --- 3. LỆNH CHECK TỒN KHO NỘI BỘ (/kho -> Hiện danh sách nút bấm) ---
-@bot.message_handler(commands=['kho'])
-def check_inventory(message):
-    raw = message.text.split(' ', 1)
-    keyword = raw[1].strip().lower() if len(raw) > 1 else ""
-    
-    try:
-        if not keyword:
-            text, markup = build_inventory_menu(page=0)
-            bot.reply_to(message, text, reply_markup=markup)
-            return
-
-        df = load_inventory_df()
-        df['MaSP_str'] = df['MaSP'].str.lower()
-        df['TenSP_str'] = df['TenSP'].str.lower()
-        
-        results = df[df['MaSP_str'].str.contains(keyword, na=False) | df['TenSP_str'].str.contains(keyword, na=False)]
-        
-        if results.empty:
-            bot.reply_to(message, f"❌ Không tìm thấy sản phẩm khớp với: <b>{keyword}</b>\nGõ <code>/kho</code> để chọn từ danh sách mã.")
-            return
-            
-        msg = f"📦 <b>KẾT QUẢ TÌM KHO ('{keyword}'):</b>\n━━━━━━━━━━━━━━━━━━━━\n"
-        for _, row in results.head(10).iterrows():
-            ton = row['TonKho']
-            gia = f"{row['GiaBan']:,}".replace(",", ".")
-            status_kho = f"🟢 <b>Còn hàng ({ton} {row['DonVi']})</b>" if ton > 0 else "🔴 <b>HẾT HÀNG</b>"
-            ghi_chu = f" | <i>{row['GhiChu']}</i>" if pd.notna(row['GhiChu']) and str(row['GhiChu']).strip() != '' else ""
-            
-            msg += (
-                f"🔹 <b>[{row['MaSP']}] {row['TenSP']}</b>\n"
-                f"   • Kho: {status_kho}\n"
-                f"   • Giá bán: <b>{gia} đ</b>{ghi_chu}\n\n"
-            )
-        bot.reply_to(message, msg)
-    except Exception as e:
-        bot.reply_to(message, f"⚠️ Lỗi đọc file kho: <code>{e}</code>")
-
-# --- 4. LỆNH TẠO BÁO GIÁ NHANH (/baogia) ---
-@bot.message_handler(commands=['baogia'])
-def create_quote(message):
-    try:
-        raw_text = message.text.replace('/baogia', '', 1).strip()
-        parts = [p.strip() for p in raw_text.split('/', 1)]
-        
-        if len(parts) < 2:
-            bot.reply_to(
-                message,
-                "⚠️ Sai cú pháp báo giá! Hãy nhập:\n"
-                "<code>/baogia Tên khách / MãSP1:SốLượng, MãSP2:SốLượng</code>\n"
-                "<i>Ví dụ:</i> <code>/baogia Anh Nam / CAM01:2, SSD512:1</code>"
-            )
-            return
-            
-        customer_name = parts[0]
-        items_raw = [i.strip() for i in parts[1].split(',') if i.strip()]
-        
-        df = load_inventory_df()
-        df['MaSP_upper'] = df['MaSP'].str.upper()
-        
-        quote_lines = []
-        stock_warnings = []
-        total_amount = 0
-        stt = 1
-        
-        for item in items_raw:
-            if ':' in item:
-                code, qty_str = item.split(':', 1)
-                qty = int(qty_str.strip())
-            else:
-                code = item
-                qty = 1
-                
-            code_upper = code.strip().upper()
-            match = df[df['MaSP_upper'] == code_upper]
-            
-            if match.empty:
-                stock_warnings.append(f"❓ Không tìm thấy mã <b>{code_upper}</b> trong kho.")
-                continue
-                
-            row = match.iloc[0]
-            ten_sp = row['TenSP']
-            don_gia = row['GiaBan']
-            ton_kho = row['TonKho']
-            don_vi = row['DonVi']
-            thanh_tien = don_gia * qty
-            total_amount += thanh_tien
-            
-            gia_fmt = f"{don_gia:,}".replace(",", ".")
-            tt_fmt = f"{thanh_tien:,}".replace(",", ".")
-            
-            quote_lines.append(
-                f"{stt}. <b>{ten_sp}</b>\n"
-                f"   SL: {qty} {don_vi} x {gia_fmt}đ = <b>{tt_fmt}đ</b>"
-            )
-            stt += 1
-            
-            if ton_kho < qty:
-                stock_warnings.append(f"⚠️ <b>{code_upper}</b> khách cần {qty} nhưng kho chỉ còn <b>{ton_kho}</b>!")
-
-        if not quote_lines:
-            bot.reply_to(message, "❌ Không tạo được báo giá do không có mã sản phẩm hợp lệ.\n" + "\n".join(stock_warnings))
-            return
-
-        total_fmt = f"{total_amount:,}".replace(",", ".")
-        now_date = datetime.now(TIMEZONE).strftime("%d/%m/%Y")
-        
-        reply_msg = ""
-        if stock_warnings:
-            reply_msg += "🚨 <b>CẢNH BÁO TỒN KHO NỘI BỘ:</b>\n" + "\n".join(stock_warnings) + "\n━━━━━━━━━━━━━━━━━━━━\n\n"
-            
-        reply_msg += (
-            f"📄 <b>BẢNG BÁO GIÁ SẢN PHẨM / DỊCH VỤ</b>\n"
-            f"📅 Ngày: {now_date}\n"
-            f"👤 Kính gửi: <b>{customer_name}</b>\n"
-            f"━━━━━━━━━━━━━━━━━━━━\n"
-            + "\n".join(quote_lines) +
-            f"\n━━━━━━━━━━━━━━━━━━━━\n"
-            f"💰 <b>TỔNG CỘNG: {total_fmt} VNĐ</b>\n\n"
-            f"<i>Trân trọng cảm ơn Quý khách đã tin tưởng sử dụng dịch vụ của Công ty QNC (Phường Nghĩa Lộ, tỉnh Quảng Ngãi)!</i>\n"
-            f"📞 Hotline/Zalo hỗ trợ: 0904455609"
-        )
-        
-        bot.reply_to(message, reply_msg)
-    except Exception as e:
-        bot.reply_to(message, f"⚠️ Lỗi tạo báo giá: {e}")
-
-# --- CẬP NHẬT FILE EXCEL KHO ---
-@bot.message_handler(content_types=['document'])
-def handle_excel_upload(message):
-    if message.document.file_name == INVENTORY_FILE:
-        try:
-            file_info = bot.get_file(message.document.file_id)
-            downloaded_file = bot.download_file(file_info.file_path)
-            with open(INVENTORY_FILE, 'wb') as new_file:
-                new_file.write(downloaded_file)
-            bot.reply_to(message, f"✅ Đã cập nhật dữ liệu kho hàng mới từ file <b>{INVENTORY_FILE}</b> thành công!")
+                # Ghi đồng bộ ra cả kho_hang.xlsx và danh sách.xlsx
+                for fname in LOCAL_EXCEL_FILES:
+                    try:
+                        df.to_excel(fname, index=False)
+                    except Exception:
+                        pass
+                return df
         except Exception as e:
-            bot.reply_to(message, f"❌ Lỗi khi lưu file kho: {e}")
+            print(f"[WARN] Không lấy được dữ liệu từ Google Sheets, dùng file cục bộ: {e}")
 
-# ================= XỬ LÝ NÚT BẤM (KHO + CÔNG VIỆC + BẢO HÀNH) =================
-@bot.callback_query_handler(func=lambda call: True)
-def handle_callbacks(call):
-    parts = call.data.split('_')
-    module = parts[0]      # 'inv', 'task', hoặc 'bh'
-    action = parts[1]
-    user_click = f"@{call.from_user.username}" if call.from_user.username else call.from_user.first_name
-    now_str = datetime.now(TIMEZONE).strftime("%H:%M %d/%m/%Y")
+    # Dự phòng đọc từ file Excel cục bộ nếu chưa gắn GAS_URL hoặc mất kết nối
+    for fname in LOCAL_EXCEL_FILES:
+        if os.path.exists(fname):
+            df = pd.read_excel(fname)
+            df.columns = [str(c).strip() for c in df.columns]
+            for col in ["MaSP", "TenSP", "TonKho", "GiaBan", "DonVi", "GhiChu"]:
+                if col not in df.columns:
+                    df[col] = ""
+            df["MaSP"] = df["MaSP"].fillna("").astype(str).str.strip().str.upper()
+            df["TenSP"] = df["TenSP"].fillna("").astype(str).str.strip()
+            df["TonKho"] = pd.to_numeric(df["TonKho"], errors="coerce").fillna(0).astype(int)
+            df["GiaBan"] = pd.to_numeric(df["GiaBan"], errors="coerce").fillna(0).astype(int)
+            df["DonVi"] = df["DonVi"].fillna("Cái").astype(str).str.strip()
+            df["GhiChu"] = df["GhiChu"].fillna("").astype(str).str.strip()
+            df = df[(df["MaSP"] != "") | (df["TenSP"] != "")]
+            return df
 
-    # --- Xử lý nút Chọn mã Kho ---
-    if module == "inv":
-        if action == "page":
-            page = int(parts[2])
-            text, markup = build_inventory_menu(page=page)
-            bot.edit_message_text(
-                chat_id=call.message.chat.id,
-                message_id=call.message.message_id,
-                text=text,
-                reply_markup=markup
-            )
-            bot.answer_callback_query(call.id)
-            return
+    return pd.DataFrame(columns=["MaSP", "TenSP", "TonKho", "GiaBan", "DonVi", "GhiChu"])
 
-        elif action == "view":
-            idx = int(parts[2])
-            page = int(parts[3])
-            df = load_inventory_df()
-            df = df[df['MaSP'] != 'NO_CODE'].reset_index(drop=True)
-            
-            if idx >= len(df):
-                bot.answer_callback_query(call.id, "Dữ liệu kho vừa thay đổi, vui lòng bấm /kho lại!")
-                return
-                
-            row = df.iloc[idx]
-            ton = row['TonKho']
-            gia = f"{row['GiaBan']:,}".replace(",", ".")
-            status_kho = f"🟢 <b>Còn hàng ({ton} {row['DonVi']})</b>" if ton > 0 else "🔴 <b>HẾT HÀNG</b>"
-            ghi_chu = str(row['GhiChu']) if pd.notna(row['GhiChu']) and str(row['GhiChu']).strip() != '' else "Không có"
-
-            detail_text = (
-                f"📦 <b>CHI TIẾT SẢN PHẨM TRONG KHO</b>\n"
-                f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"🏷 <b>Mã SP:</b> <code>{row['MaSP']}</code>\n"
-                f"🖥 <b>Tên hàng:</b> {row['TenSP']}\n"
-                f"📊 <b>Tình trạng:</b> {status_kho}\n"
-                f"💰 <b>Giá bán lẻ:</b> <b>{gia} VNĐ</b>\n"
-                f"📝 <b>Ghi chú / Vị trí:</b> {ghi_chu}\n"
-                f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"<i>Lệnh báo giá nhanh:</i> <code>/baogia Tên khách / {row['MaSP']}:1</code>"
-            )
-            markup = InlineKeyboardMarkup()
-            markup.add(InlineKeyboardButton("⬅️ Quay lại danh sách mã", callback_data=f"inv_page_{page}"))
-
-            bot.edit_message_text(
-                chat_id=call.message.chat.id,
-                message_id=call.message.message_id,
-                text=detail_text,
-                reply_markup=markup
-            )
-            bot.answer_callback_query(call.id)
-            return
-
-    c = db.cursor()
-    item_id = int(parts[2])
-
-    # --- Xử lý nút Công việc ---
-    if module == "task":
-        c.execute("SELECT assignee FROM tasks WHERE id=?", (item_id,))
-        if not c.fetchone():
-            bot.answer_callback_query(call.id, "Không tìm thấy công việc này!")
-            return
-
-        if action == "accept":
-            c.execute("UPDATE tasks SET status='Đang xử lý' WHERE id=?", (item_id,))
-            bot.answer_callback_query(call.id, "Bạn đã xác nhận nhận việc!")
-        elif action == "contact":
-            c.execute("UPDATE tasks SET contacted=1 WHERE id=?", (item_id,))
-            bot.answer_callback_query(call.id, "Đã cập nhật: Đã liên hệ khách!")
-        elif action == "done":
-            c.execute("UPDATE tasks SET status='Chờ ảnh & vị trí' WHERE id=?", (item_id,))
-            bot.answer_callback_query(call.id, "Vui lòng gửi ảnh & vị trí GPS để hoàn tất!")
-            bot.send_message(
-                call.message.chat.id,
-                f"📸 <b>YÊU CẦU NGHIỆM THU PHIẾU #{item_id}:</b>\n"
-                f"{user_click} vui lòng gửi lên nhóm:\n"
-                f"1️⃣ <b>Ảnh chụp nghiệm thu công việc</b> (kèm chú thích <code>#{item_id}</code>)\n"
-                f"2️⃣ <b>Vị trí thực tế (Location)</b> để hệ thống xác nhận hoàn thành!"
-            )
-
-        db.commit()
-        bot.edit_message_text(
-            chat_id=call.message.chat.id,
-            message_id=call.message.message_id,
-            text=build_task_text(item_id),
-            reply_markup=build_task_keyboard(item_id)
-        )
-
-    # --- Xử lý nút Bảo hành ---
-    elif module == "bh":
-        c.execute("SELECT customer_info, device_info FROM warranties WHERE id=?", (item_id,))
-        row = c.fetchone()
-        if not row:
-            bot.answer_callback_query(call.id, "Không tìm thấy phiếu bảo hành này!")
-            return
-        customer_info, device_info = row
-
-        if action == "check":
-            c.execute("UPDATE warranties SET status='Đang kiểm tra', updated_at=? WHERE id=?", (now_str, item_id))
-            bot.answer_callback_query(call.id, "Đã chuyển sang: Đang kiểm tra")
-        elif action == "hang":
-            c.execute("UPDATE warranties SET status='Gửi hãng / Chờ linh kiện', updated_at=? WHERE id=?", (now_str, item_id))
-            bot.answer_callback_query(call.id, "Đã chuyển sang: Gửi hãng / Chờ linh kiện")
-        elif action == "fixed":
-            c.execute("UPDATE warranties SET status='Đã sửa xong', updated_at=? WHERE id=?", (now_str, item_id))
-            bot.answer_callback_query(call.id, "Đã cập nhật: Đã sửa xong!")
-            bot.send_message(
-                call.message.chat.id,
-                f"🔔 <b>BÁO KHÁCH NHẬN MÁY:</b> Phiếu <b>#BH-{item_id}</b> ({device_info} - Khách: <b>{customer_info}</b>) đã được <b>{user_click}</b> xử lý xong. Sale/Kỹ thuật gọi báo khách đến nhận nhé!"
-            )
-        elif action == "returned":
-            c.execute("UPDATE warranties SET status='Đã trả khách', updated_at=? WHERE id=?", (now_str, item_id))
-            bot.answer_callback_query(call.id, "Hoàn tất trả máy cho khách!")
-            bot.send_message(call.message.chat.id, f"🤝 Phiếu bảo hành <b>#BH-{item_id}</b> ({customer_info}) đã bàn giao trả khách thành công!")
-
-        db.commit()
-        bot.edit_message_text(
-            chat_id=call.message.chat.id,
-            message_id=call.message.message_id,
-            text=build_warranty_text(item_id),
-            reply_markup=build_warranty_keyboard(item_id)
-        )
-
-# ================= TỰ ĐỘNG NHẮC LỊCH, NHẮC VIỆC & NHẮC BẢO HÀNH =================
-scheduler = BackgroundScheduler(timezone=TIMEZONE)
-
-@scheduler.scheduled_job('cron', day_of_week='mon-sat', hour=7, minute=0)
-def morning_reminder():
-    msg = (
-        "☀️ Chào buổi sáng! Chúc bạn và mọi người một ngày làm việc thật nhiều năng lượng, suôn sẻ và đạt nhiều kết quả tốt đẹp.\n\n"
-        "⏰ <b>Nhắc nhở giờ làm việc của công ty:</b>\n"
-        "• <b>Buổi sáng:</b> 07:15 – 11:30\n"
-        "• <b>Buổi chiều:</b> 13:15 – 17:00\n"
-        "Anh em chú ý có mặt đúng giờ và kiểm tra các phiếu việc tồn đọng nhé!"
+# ==============================================================================
+# 5. LỆNH /HELP & THÔNG TIN CÔNG TY QNC
+# ==============================================================================
+@bot.message_handler(commands=["start", "help"])
+def cmd_help(message):
+    text = (
+        "🏢 <b>CÔNG TY TNHH MTV CÔNG NGHỆ QNC</b>\n"
+        "📍 Phường Nghĩa Lộ, tỉnh Quảng Ngãi • Tel/Zalo: 0904455609\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "📦 <b>QUẢN LÝ KHO (ĐỒNG BỘ GOOGLE SHEETS):</b>\n"
+        "• <code>/kho</code> — Chọn nhóm MaSP để xem tồn kho & giá bán\n"
+        "• <code>/kho [từ khóa]</code> — Tìm nhanh (VD: <code>/kho dahua</code>, <code>/kho ssd</code>)\n"
+        "• <code>/dongbokho</code> — Ép đồng bộ ngay từ Google Sheets\n\n"
+        "📋 <b>GIAO VIỆC & KỸ THUẬT:</b>\n"
+        "• <code>/giaoviec Người nhận / Nội dung / Hạn chót</code>\n"
+        "• <code>/viec</code> — Xem danh sách công việc đang xử lý\n"
+        "• <code>/hoanthanh [ID]</code> — Hoàn thành việc (bắt buộc gửi Ảnh + Vị trí GPS)\n\n"
+        "🛡️ <b>BẢO HÀNH & BÁO GIÁ:</b>\n"
+        "• <code>/baohanh Tên khách / SĐT / Thiết bị / Serial / Số tháng</code>\n"
+        "• <code>/trabh [SĐT hoặc Serial]</code> — Tra cứu bảo hành\n"
+        "• <code>/baogia [Tên thiết bị]</code> — Tạo báo giá nhanh cho khách"
     )
-    bot.send_message(GROUP_CHAT_ID, msg)
+    bot.reply_to(message, text)
 
-@scheduler.scheduled_job('cron', day_of_week='mon-sat', hour=8, minute=30)
-def check_overdue_warranties():
-    c = db.cursor()
-    c.execute("SELECT id, customer_info, device_info, status, created_at, updated_at FROM warranties WHERE status != 'Đã trả khách'")
-    rows = c.fetchall()
-    if not rows:
+# ==============================================================================
+# 6. LỆNH /KHO & /DONGBOKHO (TỰ ĐỘNG LIỆT KÊ MASP + ĐỌC GOOGLE SHEETS)
+# ==============================================================================
+@bot.message_handler(commands=["dongbokho"])
+def cmd_sync_kho(message):
+    msg = bot.reply_to(message, "🔄 Đang đồng bộ dữ liệu kho từ Google Sheets QNC...")
+    df = lay_du_lieu_kho()
+    bot.edit_message_text(
+        f"✅ <b>Đồng bộ kho thành công!</b>\nTổng cộng: <b>{len(df)}</b> mặt hàng ({df['MaSP'].nunique()} nhóm MaSP).",
+        chat_id=message.chat.id,
+        message_id=msg.message_id
+    )
+
+@bot.message_handler(commands=["kho"])
+def cmd_kho(message):
+    df = lay_du_lieu_kho()
+    if df.empty:
+        bot.reply_to(message, "⚠️ Chưa có dữ liệu kho hàng. Hãy kiểm tra lại kết nối Google Sheets hoặc file kho_hang.xlsx!")
         return
 
-    now = datetime.now(TIMEZONE)
-    alerts = []
+    parts = message.text.split(maxsplit=1)
+    # Nếu người dùng gõ từ khóa tìm kiếm: /kho ssd hoặc /kho CAMERA
+    if len(parts) > 1 and parts[1].strip():
+        kw = parts[1].strip().upper()
+        matched = df[
+            df["MaSP"].str.contains(kw, case=False, na=False) |
+            df["TenSP"].str.contains(kw, case=False, na=False)
+        ]
+        if matched.empty:
+            bot.reply_to(message, f"❌ Không tìm thấy linh kiện nào khớp với: <b>{parts[1].strip()}</b>")
+            return
+        send_kho_list(message.chat.id, f"🔍 Kết quả tìm kiếm: {parts[1].strip()}", matched)
+        return
+
+    # Nếu chỉ gõ /kho -> hiển thị danh sách nút bấm chọn MaSP tự động
+    masp_list = sorted([m for m in df["MaSP"].unique() if m])
+    markup = types.InlineKeyboardMarkup(row_width=3)
+    buttons = []
+    for m in masp_list:
+        count_m = len(df[df["MaSP"] == m])
+        buttons.append(types.InlineKeyboardButton(text=f"{m} ({count_m})", callback_data=f"KHO_GRP|{m}"))
+    markup.add(*buttons)
+    markup.add(types.InlineKeyboardButton(text="⚠️ Xem hàng sắp hết (Tồn ≤ 1)", callback_data="KHO_LOW"))
+
+    bot.reply_to(
+        message,
+        f"📦 <b>KHO HÀNG QNC (CẬP NHẬT REAL-TIME)</b>\nTổng: <b>{len(df)}</b> mã hàng. Chọn nhóm <b>MaSP</b> bên dưới:",
+        reply_markup=markup
+    )
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("KHO_"))
+def callback_kho_group(call):
+    df = lay_du_lieu_kho()
+    if call.data == "KHO_LOW":
+        sub = df[df["TonKho"] <= 1]
+        bot.answer_callback_query(call.id, "Đang tải hàng sắp hết...")
+        send_kho_list(call.message.chat.id, "⚠️ DANH SÁCH HÀNG TỒN THẤP (≤ 1)", sub)
+        return
+
+    masp = call.data.split("|", 1)[1]
+    sub = df[df["MaSP"] == masp]
+    bot.answer_callback_query(call.id, f"Nhóm {masp}")
+    send_kho_list(call.message.chat.id, f"📦 NHÓM HÀNG: {masp}", sub)
+
+def send_kho_list(chat_id, title, sub_df):
+    if sub_df.empty:
+        bot.send_message(chat_id, f"{title}: Không có mặt hàng nào.")
+        return
+
+    lines = [f"<b>{title}</b>", "━━━━━━━━━━━━━━━━━━━━"]
+    for idx, row in enumerate(sub_df.itertuples(), 1):
+        gia_str = f"{int(row.GiaBan):,}".replace(",", ".")
+        status_icon = "🟢" if row.TonKho > 1 else ("🟡" if row.TonKho == 1 else "🔴")
+        note_str = f" | 📝 <i>{row.GhiChu}</i>" if row.GhiChu and str(row.GhiChu) != "0" else ""
+        lines.append(
+            f"{idx}. <b>[{row.MaSP}] {row.TenSP}</b>\n"
+            f"   {status_icon} Tồn: <b>{row.TonKho} {row.DonVi}</b> | 💰 Giá: <b>{gia_str}đ</b>{note_str}"
+        )
+
+    # Chia nhỏ tin nhắn nếu danh sách dài quá 3800 ký tự
+    msg_chunk = ""
+    for line in lines:
+        if len(msg_chunk) + len(line) + 2 > 3800:
+            bot.send_message(chat_id, msg_chunk)
+            msg_chunk = line + "\n"
+        else:
+            msg_chunk += line + "\n"
+    if msg_chunk:
+        bot.send_message(chat_id, msg_chunk)
+
+# ==============================================================================
+# 7. NHẬN FILE EXCEL TẢI LÊN TELEGRAM (TÙY CHỌN DỰ PHÒNG)
+# ==============================================================================
+@bot.message_handler(content_types=["document"])
+def handle_excel_upload(message):
+    fname = message.document.file_name or ""
+    if fname in LOCAL_EXCEL_FILES:
+        file_info = bot.get_file(message.document.file_id)
+        downloaded = bot.download_file(file_info.file_path)
+        for target in LOCAL_EXCEL_FILES:
+            with open(target, "wb") as f:
+                f.write(downloaded)
+        bot.reply_to(message, f"✅ Đã cập nhật file <b>{fname}</b> cục bộ thành công!")
+
+# ==============================================================================
+# 8. LỆNH BÁO GIÁ NHANH /BAOGIA
+# ==============================================================================
+@bot.message_handler(commands=["baogia"])
+def cmd_baogia(message):
+    parts = message.text.split(maxsplit=1)
+    if len(parts) < 2:
+        bot.reply_to(message, "💡 Cú pháp: <code>/baogia [tên sản phẩm hoặc MaSP]</code>")
+        return
+    kw = parts[1].strip()
+    df = lay_du_lieu_kho()
+    matched = df[
+        df["MaSP"].str.contains(kw, case=False, na=False) |
+        df["TenSP"].str.contains(kw, case=False, na=False)
+    ]
+    if matched.empty:
+        bot.reply_to(message, f"❌ Không tìm thấy sản phẩm <b>{kw}</b> trong kho.")
+        return
+
+    lines = [
+        "🏢 <b>BÁO GIÁ — CÔNG TY TNHH MTV CÔNG NGHỆ QNC</b>",
+        "📍 Phường Nghĩa Lộ, tỉnh Quảng Ngãi • Tel/Zalo: 0904455609",
+        "💳 VietinBank CN Quảng Ngãi: <code>110002954797</code>",
+        "━━━━━━━━━━━━━━━━━━━━"
+    ]
+    for i, r in enumerate(matched.itertuples(), 1):
+        gia = f"{int(r.GiaBan):,}".replace(",", ".")
+        lines.append(f"{i}. <b>{r.TenSP}</b> ({r.DonVi}): <b>{gia} VNĐ</b>")
+    bot.reply_to(message, "\n".join(lines))
+
+# ==============================================================================
+# 9. GIAO VIỆC (/GIAOVIEC), THEO DÕI (/VIEC) & HOÀN THÀNH (ẢNH + GPS)
+# ==============================================================================
+pending_completions = {}  # user_id -> {"task_id": int, "photo_id": str, "gps": str}
+
+@bot.message_handler(commands=["giaoviec"])
+def cmd_giaoviec(message):
+    raw = message.text.replace("/giaoviec", "", 1).strip()
+    parts = [p.strip() for p in raw.split("/")]
+    if len(parts) < 2:
+        bot.reply_to(message, "💡 Cú pháp: <code>/giaoviec Người nhận / Nội dung công việc / Hạn chót</code>")
+        return
+    assignee = parts[0]
+    content = parts[1]
+    deadline = parts[2] if len(parts) >= 3 else "Trong ngày"
+    creator = message.from_user.full_name
+    now_str = datetime.now(TZ).strftime("%d/%m/%Y %H:%M")
+
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute(
+        "INSERT INTO tasks (assignee, content, deadline, created_by, created_at) VALUES (?, ?, ?, ?, ?)",
+        (assignee, content, deadline, creator, now_str)
+    )
+    task_id = c.lastrowid
+    conn.commit()
+    conn.close()
+
+    markup = types.InlineKeyboardMarkup()
+    markup.add(
+        types.InlineKeyboardButton("✅ Nhận việc", callback_data=f"TASK_ACCEPT|{task_id}"),
+        types.InlineKeyboardButton("📞 Đã liên hệ KH", callback_data=f"TASK_CONTACT|{task_id}")
+    )
+    bot.reply_to(
+        message,
+        f"📌 <b>PHIẾU GIAO VIỆC #{task_id}</b>\n"
+        f"👤 Người nhận: <b>{assignee}</b>\n"
+        f"📝 Nội dung: {content}\n"
+        f"⏰ Hạn: <b>{deadline}</b>\n"
+        f"🧑‍💼 Giao bởi: {creator}",
+        reply_markup=markup
+    )
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("TASK_"))
+def callback_task_action(call):
+    action, tid = call.data.split("|", 1)
+    user_name = call.from_user.full_name
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    if action == "TASK_ACCEPT":
+        c.execute("UPDATE tasks SET status = ? WHERE id = ?", (f"Đã nhận ({user_name})", tid))
+        conn.commit()
+        bot.answer_callback_query(call.id, "Đã xác nhận nhận việc!")
+        bot.send_message(call.message.chat.id, f"✅ <b>{user_name}</b> đã nhận việc <b>#{tid}</b>.")
+    elif action == "TASK_CONTACT":
+        c.execute("UPDATE tasks SET customer_status = ? WHERE id = ?", (f"Đã liên hệ ({user_name})", tid))
+        conn.commit()
+        bot.answer_callback_query(call.id, "Đã cập nhật trạng thái liên hệ KH!")
+        bot.send_message(call.message.chat.id, f"📞 <b>{user_name}</b> đã liên hệ khách hàng cho việc <b>#{tid}</b>.")
+    conn.close()
+
+@bot.message_handler(commands=["viec"])
+def cmd_list_tasks(message):
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute("SELECT id, assignee, content, deadline, status, customer_status FROM tasks WHERE status NOT LIKE 'Hoàn thành%' ORDER BY id DESC LIMIT 20")
+    rows = c.fetchall()
+    conn.close()
+    if not rows:
+        bot.reply_to(message, "🎉 Hiện không còn công việc tồn đọng nào!")
+        return
+    lines = ["📋 <b>DANH SÁCH CÔNG VIỆC ĐANG XỬ LÝ:</b>", "━━━━━━━━━━━━━━━━━━━━"]
     for r in rows:
-        w_id, customer, device, status, created_str, updated_str = r
+        lines.append(f"• <b>#{r[0]}</b> [{r[1]}] {r[2]} (Hạn: {r[3]})\n  Trạng thái: <i>{r[4]}</i> | KH: <i>{r[5]}</i>")
+    bot.reply_to(message, "\n".join(lines))
+
+@bot.message_handler(commands=["hoanthanh"])
+def cmd_complete_task(message):
+    parts = message.text.split()
+    if len(parts) < 2 or not parts[1].isdigit():
+        bot.reply_to(message, "💡 Cú pháp: <code>/hoanthanh [Mã số việc]</code> (VD: <code>/hoanthanh 1</code>)")
+        return
+    tid = int(parts[1])
+    pending_completions[message.from_user.id] = {"task_id": tid, "photo_id": None, "gps": None}
+    bot.reply_to(
+        message,
+        f"📸 Để hoàn thành việc <b>#{tid}</b>, vui lòng gửi lần lượt:\n"
+        f"1️⃣ <b>Ảnh nghiệm thu thực tế</b>\n"
+        f"2️⃣ <b>Vị trí GPS hiện tại</b> (bấm nút kẹp ghim 📎 $\rightarrow$ Vị trí / Location)"
+    )
+
+@bot.message_handler(content_types=["photo"])
+def handle_completion_photo(message):
+    uid = message.from_user.id
+    if uid in pending_completions:
+        pending_completions[uid]["photo_id"] = message.photo[-1].file_id
+        check_and_finalize_task(message)
+
+@bot.message_handler(content_types=["location"])
+def handle_completion_location(message):
+    uid = message.from_user.id
+    if uid in pending_completions:
+        lat = message.location.latitude
+        lon = message.location.longitude
+        pending_completions[uid]["gps"] = f"{lat},{lon}"
+        check_and_finalize_task(message)
+
+def check_and_finalize_task(message):
+    uid = message.from_user.id
+    info = pending_completions.get(uid)
+    if not info:
+        return
+    if not info["photo_id"]:
+        bot.reply_to(message, "✅ Đã nhận vị trí GPS. Vui lòng gửi thêm <b>Ảnh nghiệm thu</b>!")
+        return
+    if not info["gps"]:
+        bot.reply_to(message, "✅ Đã nhận Ảnh nghiệm thu. Vui lòng gửi thêm <b>Vị trí GPS</b>!")
+        return
+
+    tid = info["task_id"]
+    user_name = message.from_user.full_name
+    now_str = datetime.now(TZ).strftime("%d/%m/%Y %H:%M")
+
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute(
+        "UPDATE tasks SET status = ?, photo_id = ?, gps_location = ? WHERE id = ?",
+        (f"Hoàn thành ({user_name} - {now_str})", info["photo_id"], info["gps"], tid)
+    )
+    conn.commit()
+    conn.close()
+    del pending_completions[uid]
+
+    bot.reply_to(
+        message,
+        f"🎉 <b>ĐÃ HOÀN THÀNH CÔNG VIỆC #{tid}!</b>\n"
+        f"👤 Kỹ thuật: <b>{user_name}</b>\n"
+        f"⏰ Thời gian: {now_str}\n"
+        f"📍 GPS: https://maps.google.com/?q={info['gps']}"
+    )
+
+# ==============================================================================
+# 10. QUẢN LÝ BẢO HÀNH (/BAOHANH & /TRABH)
+# ==============================================================================
+@bot.message_handler(commands=["baohanh"])
+def cmd_add_warranty(message):
+    raw = message.text.replace("/baohanh", "", 1).strip()
+    parts = [p.strip() for p in raw.split("/")]
+    if len(parts) < 5:
+        bot.reply_to(message, "💡 Cú pháp: <code>/baohanh Tên khách / SĐT / Tên thiết bị / Serial / Số tháng</code>")
+        return
+    cust, phone, prod, serial, months_str = parts[:5]
+    months = int(months_str) if months_str.isdigit() else 12
+    start_date = datetime.now(TZ).strftime("%d/%m/%Y")
+
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute(
+        "INSERT INTO warranties (customer_name, phone, product_name, serial_no, months, start_date) VALUES (?, ?, ?, ?, ?, ?)",
+        (cust, phone, prod, serial, months, start_date)
+    )
+    conn.commit()
+    conn.close()
+    bot.reply_to(message, f"🛡️ Đã lưu bảo hành cho <b>{cust}</b> ({phone}) — {prod} (SN: <code>{serial}</code>, {months} tháng từ {start_date}).")
+
+@bot.message_handler(commands=["trabh"])
+def cmd_search_warranty(message):
+    parts = message.text.split(maxsplit=1)
+    if len(parts) < 2:
+        bot.reply_to(message, "💡 Cú pháp: <code>/trabh [SĐT hoặc Serial]</code>")
+        return
+    kw = f"%{parts[1].strip()}%"
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute("SELECT customer_name, phone, product_name, serial_no, months, start_date FROM warranties WHERE phone LIKE ? OR serial_no LIKE ?", (kw, kw))
+    rows = c.fetchall()
+    conn.close()
+    if not rows:
+        bot.reply_to(message, "❌ Không tìm thấy thông tin bảo hành.")
+        return
+    lines = ["🛡️ <b>KẾT QUẢ TRA CỨU BẢO HÀNH QNC:</b>"]
+    for r in rows:
+        lines.append(f"• KH: <b>{r[0]}</b> ({r[1]}) | SP: {r[2]} | SN: <code>{r[3]}</code> | BH: {r[4]}T từ {r[5]}")
+    bot.reply_to(message, "\n".join(lines))
+
+# ==============================================================================
+# 11. LỊCH NHẮC GIỜ LÀM VIỆC TỰ ĐỘNG QNC
+# ==============================================================================
+def send_group_reminder(text):
+    if GROUP_CHAT_ID:
         try:
-            created_dt = TIMEZONE.localize(datetime.strptime(created_str, "%H:%M %d/%m/%Y"))
-            updated_dt = TIMEZONE.localize(datetime.strptime(updated_str, "%H:%M %d/%m/%Y"))
-            
-            if status == "Đã sửa xong" and (now - updated_dt).days >= 2:
-                alerts.append(f"📞 <b>#BH-{w_id}</b> ({device} - {customer}): Đã sửa xong quá 2 ngày, <b>chưa trả khách!</b>")
-            elif status != "Đã sửa xong" and (now - created_dt).days >= 3:
-                alerts.append(f"⚠️ <b>#BH-{w_id}</b> ({device} - {customer}): Đã nhận quá 3 ngày (<i>{status}</i>), cần đẩy nhanh tiến độ!")
-        except Exception:
-            continue
+            bot.send_message(GROUP_CHAT_ID, text)
+        except Exception as e:
+            print("Lỗi gửi nhắc giờ:", e)
 
-    if alerts:
-        bot.send_message(GROUP_CHAT_ID, "🛡 <b>NHẮC NHỞ PHIẾU BẢO HÀNH TỒN ĐỌNG:</b>\n\n" + "\n".join(alerts))
-
-@scheduler.scheduled_job('cron', day_of_week='mon-sat', hour=13, minute=5)
-def afternoon_reminder():
-    msg = (
-        "🌤 <b>SẮP ĐẾN GIỜ LÀM VIỆC BUỔI CHIỀU (13:15 – 17:00)!</b>\n"
-        "Mọi người chuẩn bị vào ca đúng giờ và cập nhật tiến độ liên hệ khách hàng lên nhóm nhé!"
-    )
-    bot.send_message(GROUP_CHAT_ID, msg)
-
-@scheduler.scheduled_job('cron', day_of_week='mon-sat', hour='7-16', minute='*/45')
-def check_overdue_tasks():
-    c = db.cursor()
-    c.execute("SELECT id, assignee, content, status, contacted FROM tasks WHERE status != 'Hoàn thành'")
-    rows = c.fetchall()
-    if not rows:
-        return
-        
-    alert_lines = []
-    for r in rows:
-        t_id, assignee, content, status, contacted = r
-        if status == "Chờ nhận việc":
-            alert_lines.append(f"⚠️ Việc <b>#{t_id}</b> ({content}): {assignee} <b>chưa bấm Nhận việc!</b>")
-        elif status == "Chờ ảnh & vị trí":
-            alert_lines.append(f"📸 Việc <b>#{t_id}</b> ({content}): {assignee} <b>chưa gửi đủ Ảnh & Vị trí GPS nghiệm thu!</b>")
-        elif contacted == 0:
-            alert_lines.append(f"📞 Việc <b>#{t_id}</b> ({content}): {assignee} <b>chưa xác nhận liên hệ khách!</b>")
-            
-    if alert_lines:
-        msg = "⏰ <b>NHẮC NHỞ TIẾN ĐỘ CÔNG VIỆC:</b>\n\n" + "\n".join(alert_lines)
-        bot.send_message(GROUP_CHAT_ID, msg)
-
-@scheduler.scheduled_job('cron', day_of_week='mon-sat', hour=17, minute=0)
-def end_of_day_report():
-    c = db.cursor()
-    c.execute("SELECT COUNT(*) FROM tasks WHERE status != 'Hoàn thành'")
-    pending_tasks = c.fetchone()[0]
-    
-    c.execute("SELECT COUNT(*) FROM warranties WHERE status != 'Đã trả khách'")
-    pending_bh = c.fetchone()[0]
-    
-    bot.send_message(
-        GROUP_CHAT_ID,
-        f"🌇 <b>ĐÃ HẾT GIỜ LÀM VIỆC BUỔI CHIỀU (17:00)!</b>\n"
-        f"• Việc tồn đọng: <b>{pending_tasks}</b> (gõ <code>/danhsach</code> để xem)\n"
-        f"• Máy bảo hành chưa trả: <b>{pending_bh}</b> (gõ <code>/checkbh</code> để xem)\n"
-        f"Anh em kiểm tra và bàn giao lại trước khi nghỉ nhé!"
-    )
-
+scheduler = BackgroundScheduler(timezone=TZ)
+scheduler.add_job(send_group_reminder, "cron", hour=7, minute=0, args=["☀️ Chào buổi sáng tập thể QNC! Chúc cả nhà một ngày làm việc năng lượng và hiệu quả!"])
+scheduler.add_job(send_group_reminder, "cron", hour=7, minute=15, args=["⏰ 07:15 — Bắt đầu ca làm việc buổi sáng (07:15 - 11:30). Anh em kiểm tra lịch công việc nhé!"])
+scheduler.add_job(send_group_reminder, "cron", hour=11, minute=30, args=["🍱 11:30 — Hết ca sáng. Mời anh em nghỉ trưa!"])
+scheduler.add_job(send_group_reminder, "cron", hour=13, minute=15, args=["⏰ 13:15 — Bắt đầu ca làm việc buổi chiều (13:15 - 17:00)."])
+scheduler.add_job(send_group_reminder, "cron", hour=17, minute=0, args=["🏁 17:00 — Hết giờ làm việc chiều. Anh em nhớ báo cáo tiến độ công việc trong ngày!"])
 scheduler.start()
 
-# ================= WEB GIẢ LẬP GIỮ RENDER 24/24 =================
-class KeepAliveHandler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(b'OK')
-    def do_HEAD(self):
-        self.send_response(200)
-        self.end_headers()
-
-def keep_alive():
-    HTTPServer(('0.0.0.0', int(os.environ.get('PORT', 8080))), KeepAliveHandler).serve_forever()
-
-threading.Thread(target=keep_alive, daemon=True).start()
-
-print("Bot điều hành công ty QNC (Giao việc + Nghiệm thu Ảnh/GPS + Kho + Báo giá + Bảo hành) đang chạy...")
-bot.infinity_polling()
+# ==============================================================================
+# 12. KHỞI CHẠY SONG SONG WEB SERVER & TELEGRAM BOT POLLING
+# ==============================================================================
+if __name__ == "__main__":
+    # Đồng bộ dữ liệu kho từ Google Sheets ngay khi khởi động
+    lay_du_lieu_kho()
+    threading.Thread(target=run_web_server, daemon=True).start()
+    print("🚀 QNC Bot đang chạy & đồng bộ với Google Sheets...")
+    bot.infinity_polling(timeout=30, long_polling_timeout=25)
