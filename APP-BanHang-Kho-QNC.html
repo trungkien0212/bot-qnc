@@ -1,0 +1,1872 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Kho QNC" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>Phần mềm bán hàng và Quản Lý Kho QNComputer</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #f1f5f9;
+      -webkit-tap-highlight-color: transparent;
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #f1f5f9; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    
+    @page {
+      size: A5 portrait;
+      margin: 8mm;
+    }
+    @media print {
+      html, body {
+        width: 148mm;
+        height: 210mm;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #fff !important;
+      }
+      body * { visibility: hidden; }
+      #printArea, #printArea * { visibility: visible; }
+      #printArea {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 132mm;
+        padding: 2mm;
+        background: white;
+        font-family: 'Times New Roman', Times, serif !important;
+        font-size: 11pt !important;
+        line-height: 1.3 !important;
+        color: #000 !important;
+      }
+      .no-print { display: none !important; }
+    }
+  </style>
+</head>
+<body class="text-slate-800 pb-20 md:pb-6">
+
+  <!-- LOGIN SCREEN OVERLAY -->
+  <div id="loginOverlay" class="fixed inset-0 bg-slate-950/95 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-6 sm:p-8 shadow-2xl space-y-5 border border-slate-200">
+      <div class="text-center space-y-2">
+        <div class="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-700 text-white flex items-center justify-center font-bold text-2xl shadow-lg">
+          QNC
+        </div>
+        <h2 class="text-xl font-bold text-slate-900">ĐĂNG NHẬP KHO QNC</h2>
+        <p class="text-xs text-slate-500">Công ty Tin học QNC • Phường Nghĩa Lộ, Quảng Ngãi</p>
+      </div>
+
+      <form onsubmit="handleLogin(event)" class="space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Tên đăng nhập (Username)</label>
+          <input type="text" id="loginUsername" required autocomplete="username" placeholder="Nhập tài khoản (VD: admin, kho, kythuat)" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Mật khẩu (Password)</label>
+          <input type="password" id="loginPassword" required autocomplete="current-password" placeholder="••••••••" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none" />
+        </div>
+        <div class="flex items-center justify-between text-xs">
+          <label class="flex items-center gap-2 text-slate-600 cursor-pointer">
+            <input type="checkbox" id="loginRemember" checked class="rounded text-blue-600" />
+            <span>Ghi nhớ đăng nhập trên máy này</span>
+          </label>
+          <button type="button" onclick="toggleQuickAccounts()" class="text-blue-600 hover:underline font-medium">Tài khoản mặc định</button>
+        </div>
+
+        <div id="quickAccountsBox" class="hidden bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs space-y-1.5 text-slate-600">
+          <div class="font-bold text-slate-700">Danh sách tài khoản khởi tạo:</div>
+          <div class="flex justify-between"><span>👑 Quản trị (Toàn quyền):</span> <code class="font-mono font-bold text-blue-700">admin / qnc2026</code></div>
+          <div class="flex justify-between"><span>📦 Thủ kho (Nhập/Xuất):</span> <code class="font-mono font-bold text-emerald-700">kho / 123456</code></div>
+          <div class="flex justify-between"><span>🛠️ Kỹ thuật (Xem/Xuất):</span> <code class="font-mono font-bold text-indigo-700">kythuat / 123456</code></div>
+        </div>
+
+        <div id="loginErrorMsg" class="hidden text-xs text-rose-600 bg-rose-50 border border-rose-200 p-2.5 rounded-lg font-medium text-center"></div>
+
+        <button type="submit" class="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-sm shadow-md transition">
+          🔐 Đăng Nhập Hệ Thống
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- APP SHELL (Hidden until logged in) -->
+  <div id="appShell" class="hidden">
+    <!-- Top Navbar -->
+    <header class="bg-slate-900 text-white sticky top-0 z-30 shadow-md">
+      <div class="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5">
+          <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center font-bold text-lg shadow-inner shrink-0">
+            QNC
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <h1 class="font-bold text-sm sm:text-base md:text-lg leading-tight tracking-tight">QNC WAREHOUSE</h1>
+              <span id="cloudStatusBadge" onclick="switchTab('sync')" class="cursor-pointer text-[10px] sm:text-xs px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 font-medium">
+                ⚪ Chưa nối Cloud
+              </span>
+            </div>
+            <p class="text-[11px] text-slate-400">
+              Xin chào, <b id="currentUserDisplay" class="text-white">Admin</b> (<span id="currentRoleDisplay" class="text-sky-300">Quản trị</span>)
+            </p>
+          </div>
+        </div>
+
+        <!-- Desktop Navigation -->
+        <nav class="hidden lg:flex items-center gap-1 bg-slate-800/80 p-1 rounded-xl">
+          <button onclick="switchTab('inventory')" id="nav-inventory" class="nav-btn px-3 py-2 rounded-lg text-sm font-medium bg-blue-600 text-white transition">📦 Tồn Kho (<span id="badgeCount">52</span>)</button>
+          <button onclick="switchTab('inbound')" id="nav-inbound" class="nav-btn px-3 py-2 rounded-lg text-sm font-medium text-slate-300 hover:text-white transition">📥 Nhập Kho</button>
+          <button onclick="switchTab('outbound')" id="nav-outbound" class="nav-btn px-3 py-2 rounded-lg text-sm font-medium text-slate-300 hover:text-white transition">📤 Xuất Bán / KT</button>
+          <button onclick="switchTab('history')" id="nav-history" class="nav-btn px-3 py-2 rounded-lg text-sm font-medium text-slate-300 hover:text-white transition">🕒 Lịch Sử</button>
+          <button onclick="switchTab('sync')" id="nav-sync" class="nav-btn px-3 py-2 rounded-lg text-sm font-medium text-slate-300 hover:text-white transition">☁️ Cloud & User</button>
+        </nav>
+
+        <!-- Action Buttons -->
+        <div class="flex items-center gap-1.5 sm:gap-2">
+          <button onclick="pullFromCloud(true)" id="btnPullCloud" class="bg-sky-600 hover:bg-sky-500 text-white px-2.5 sm:px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1 shadow transition" title="Tải dữ liệu mới nhất từ Google Sheets">
+            <span>🔄</span><span class="hidden sm:inline">Làm mới</span>
+          </button>
+          <button onclick="exportBotExcel()" class="bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 sm:px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1 shadow transition" title="Xuất chuẩn kho_hang.xlsx">
+            <span>⬇️</span><span class="hidden sm:inline">Xuất .xlsx</span>
+          </button>
+          <button onclick="logoutUser()" class="bg-rose-600/90 hover:bg-rose-600 text-white px-2.5 sm:px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1 shadow transition" title="Đăng xuất tài khoản">
+            <span>🚪</span><span class="hidden md:inline">Thoát</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Mobile Bottom Navigation -->
+    <nav class="lg:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 z-30 flex justify-around py-1.5 shadow-lg">
+      <button onclick="switchTab('inventory')" id="mnav-inventory" class="mnav-btn flex flex-col items-center p-1 text-blue-600 font-semibold text-[11px]">
+        <span class="text-lg">📦</span><span>Tồn Kho</span>
+      </button>
+      <button onclick="switchTab('inbound')" id="mnav-inbound" class="mnav-btn flex flex-col items-center p-1 text-slate-500 text-[11px]">
+        <span class="text-lg">📥</span><span>Nhập Kho</span>
+      </button>
+      <button onclick="switchTab('outbound')" id="mnav-outbound" class="mnav-btn flex flex-col items-center p-1 text-slate-500 text-[11px]">
+        <span class="text-lg">📤</span><span>Xuất Bán</span>
+      </button>
+      <button onclick="switchTab('history')" id="mnav-history" class="mnav-btn flex flex-col items-center p-1 text-slate-500 text-[11px]">
+        <span class="text-lg">🕒</span><span>Lịch Sử</span>
+      </button>
+      <button onclick="switchTab('sync')" id="mnav-sync" class="mnav-btn flex flex-col items-center p-1 text-slate-500 text-[11px]">
+        <span class="text-lg">☁️</span><span>Cloud/User</span>
+      </button>
+    </nav>
+
+    <!-- Main Container -->
+    <main class="max-w-7xl mx-auto px-4 pt-5">
+
+      <!-- KPI Summary Bar -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200/80">
+          <div class="text-xs font-medium text-slate-500 uppercase">Tổng mặt hàng</div>
+          <div class="mt-1 flex items-baseline justify-between">
+            <span id="kpiTotalSkus" class="text-2xl font-bold text-slate-800">52</span>
+            <span id="kpiTotalGroups" class="text-xs text-blue-600 font-medium bg-blue-50 px-2 py-0.5 rounded-full">0 nhóm MaSP</span>
+          </div>
+        </div>
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200/80">
+          <div class="text-xs font-medium text-slate-500 uppercase">Tổng số lượng tồn</div>
+          <div class="mt-1 flex items-baseline justify-between">
+            <span id="kpiTotalQty" class="text-2xl font-bold text-slate-800">0</span>
+            <span class="text-xs text-slate-500">Đơn vị tính</span>
+          </div>
+        </div>
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200/80">
+          <div class="text-xs font-medium text-slate-500 uppercase">Giá trị kho (giá bán)</div>
+          <div class="mt-1 flex items-baseline justify-between">
+            <span id="kpiTotalValue" class="text-lg sm:text-2xl font-bold text-emerald-600">0 đ</span>
+          </div>
+        </div>
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200/80">
+          <div class="text-xs font-medium text-slate-500 uppercase">Sắp hết / Hết (≤ 1)</div>
+          <div class="mt-1 flex items-baseline justify-between">
+            <span id="kpiLowStock" class="text-2xl font-bold text-amber-600">0</span>
+            <button onclick="filterLowStock()" class="text-xs text-amber-700 underline font-medium">Xem ngay</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 1: TỒN KHO -->
+      <section id="tab-inventory" class="tab-section space-y-4">
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200/80 flex flex-col md:flex-row gap-3 justify-between">
+          <div class="flex flex-1 gap-2">
+            <div class="relative flex-1">
+              <input type="text" id="searchInput" oninput="renderInventory()" placeholder="Tìm theo MaSP (CAMERA, RAM, SSD...) hoặc Tên sản phẩm..." class="w-full pl-9 pr-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none" />
+              <span class="absolute left-3 top-2.5 text-slate-400">🔍</span>
+            </div>
+            <select id="groupFilter" onchange="renderInventory()" class="bg-slate-50 border border-slate-300 rounded-lg px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:ring-2 focus:ring-blue-500 max-w-[150px] sm:max-w-[210px]">
+              <option value="">Tất cả MaSP</option>
+            </select>
+          </div>
+          <div class="flex flex-wrap gap-2 justify-end">
+            <button onclick="toggleLowStockFilter()" id="btnLowFilter" class="px-3 py-2 rounded-lg border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50 transition">
+              ⚠️ Tồn thấp (≤1)
+            </button>
+            <label id="btnImportExcelWrap" class="cursor-pointer bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-2 rounded-lg text-sm font-medium flex items-center gap-1 border border-slate-300 transition">
+              <span>📂 Nạp Excel</span>
+              <input type="file" id="importExcelInput" accept=".xlsx,.xls" class="hidden" onchange="handleImportExcel(event)" />
+            </label>
+            <button id="btnAddProduct" onclick="openAddProductModal()" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-semibold shadow-sm transition flex items-center gap-1">
+              <span>+ Thêm Mã Mới</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Inventory Table -->
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200/80 overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="bg-slate-800 text-white text-xs uppercase tracking-wider">
+                  <th class="py-3 px-3 font-semibold w-10 text-center">#</th>
+                  <th class="py-3 px-3 font-semibold">MaSP</th>
+                  <th class="py-3 px-3 font-semibold min-w-[240px]">TenSP (Tên Linh Kiện / Thiết Bị)</th>
+                  <th class="py-3 px-3 font-semibold text-center">TonKho</th>
+                  <th class="py-3 px-3 font-semibold text-right">GiaBan (VNĐ)</th>
+                  <th class="py-3 px-3 font-semibold text-center">DonVi</th>
+                  <th class="py-3 px-3 font-semibold min-w-[150px]">GhiChu</th>
+                  <th class="py-3 px-3 font-semibold text-center">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody id="inventoryTableBody" class="divide-y divide-slate-200 text-sm">
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: NHẬP KHO -->
+      <section id="tab-inbound" class="tab-section hidden">
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <div class="lg:col-span-2 bg-white p-5 rounded-xl shadow-sm border border-slate-200/80 space-y-4">
+            <div class="flex items-center justify-between border-b pb-3">
+              <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2">📥 Lập Phiếu Nhập Kho Linh Kiện</h2>
+              <span class="text-xs bg-blue-50 text-blue-700 font-semibold px-2.5 py-1 rounded-md" id="inboundVoucherCode">PN-20261201-01</span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Nhà cung cấp / Nguồn nhập</label>
+                <input type="text" id="inSupplier" placeholder="VD: Viễn Sơn, Thủy Linh, Dahua VN..." class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Người nhận / Thủ kho</label>
+                <input type="text" id="inStaff" value="Kho QNC" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-slate-50" />
+              </div>
+            </div>
+
+            <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold uppercase text-slate-600">Thêm mặt hàng vào phiếu nhập</span>
+                <button onclick="openAddProductModal()" class="text-xs text-blue-600 font-semibold hover:underline">+ Tạo mã sản phẩm mới</button>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                <div class="sm:col-span-6">
+                  <select id="inProductSelect" onchange="onSelectInboundProduct()" class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm">
+                  </select>
+                </div>
+                <div class="sm:col-span-2">
+                  <input type="number" id="inQty" value="1" min="1" placeholder="SL" class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-center font-semibold" />
+                </div>
+                <div class="sm:col-span-4">
+                  <input type="number" id="inCostPrice" placeholder="Giá nhập (tuỳ chọn)" class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm" />
+                </div>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                <div class="sm:col-span-8">
+                  <input type="text" id="inNoteUpdate" placeholder="Cập nhật GhiChu (VD: Kệ A2 - Bảo hành 36T, Serial...)" class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm" />
+                </div>
+                <div class="sm:col-span-4">
+                  <button onclick="addToInboundCart()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2 px-3 rounded-lg text-sm transition">
+                    + Thêm vào phiếu
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="overflow-x-auto border rounded-lg">
+              <table class="w-full text-left text-sm">
+                <thead class="bg-slate-100 text-slate-600 text-xs uppercase">
+                  <tr>
+                    <th class="p-2.5">MaSP</th>
+                    <th class="p-2.5">Tên sản phẩm</th>
+                    <th class="p-2.5 text-center">SL Nhập</th>
+                    <th class="p-2.5 text-right">Đơn giá nhập</th>
+                    <th class="p-2.5">Ghi chú mới</th>
+                    <th class="p-2.5 text-center">Xóa</th>
+                  </tr>
+                </thead>
+                <tbody id="inboundCartBody" class="divide-y">
+                  <tr><td colspan="6" class="p-4 text-center text-slate-400 text-xs">Chưa có linh kiện nào trong phiếu nhập</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="flex justify-end gap-2 pt-2">
+              <button onclick="clearInboundCart()" class="px-4 py-2 border border-slate-300 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-50">Làm mới</button>
+              <button onclick="submitInboundVoucher()" class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-bold shadow">
+                ✅ Xác Nhận Nhập Kho & Đồng Bộ
+              </button>
+            </div>
+          </div>
+
+          <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200/80 space-y-3 h-fit">
+            <h3 class="font-bold text-slate-800 text-base">☁️ Tự động đồng bộ Cloud & Bot</h3>
+            <p class="text-xs text-slate-600 leading-relaxed">
+              Mọi phiếu nhập kho đều tự động ghi nhận tài khoản người thực hiện và đồng bộ ngay lên Google Sheets QNC.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: XUẤT BÁN / GIAO KỸ THUẬT -->
+      <section id="tab-outbound" class="tab-section hidden">
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <div class="lg:col-span-2 bg-white p-5 rounded-xl shadow-sm border border-slate-200/80 space-y-4">
+            <div class="flex items-center justify-between border-b pb-3">
+              <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2">📤 Lập Phiếu Xuất Bán / Giao Kỹ Thuật</h2>
+              <span class="text-xs bg-indigo-50 text-indigo-700 font-semibold px-2.5 py-1 rounded-md" id="outboundVoucherCode">PX-20261201-01</span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Loại xuất kho</label>
+                <select id="outType" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
+                  <option value="Bán lẻ / Khách hàng">Bán lẻ / Khách hàng</option>
+                  <option value="Xuất Kỹ Thuật lắp đặt">Xuất Kỹ Thuật lắp đặt</option>
+                  <option value="Dự án / Cơ quan">Dự án / Cơ quan</option>
+                  <option value="Xuất bảo hành / Đổi trả">Xuất bảo hành / Đổi trả</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Khách hàng / Kỹ thuật nhận</label>
+                <input type="text" id="outCustomer" placeholder="Tên khách hàng hoặc KTV..." class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">SĐT / Địa chỉ lắp đặt</label>
+                <input type="text" id="outPhone" placeholder="090x... / Phường Nghĩa Lộ" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+              </div>
+            </div>
+
+            <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-3">
+              <span class="text-xs font-bold uppercase text-slate-600 block">Chọn linh kiện / thiết bị xuất kho</span>
+              <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                <div class="sm:col-span-6">
+                  <select id="outProductSelect" onchange="onSelectOutboundProduct()" class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm">
+                  </select>
+                </div>
+                <div class="sm:col-span-2">
+                  <input type="number" id="outQty" value="1" min="1" class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-center font-semibold" />
+                </div>
+                <div class="sm:col-span-4">
+                  <input type="number" id="outPrice" placeholder="Đơn giá bán" class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-semibold text-emerald-700" />
+                </div>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                <div class="sm:col-span-8">
+                  <input type="text" id="outSerial" placeholder="Số Serial / IMEI / Ghi chú bảo hành trên phiếu xuất..." class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm" />
+                </div>
+                <div class="sm:col-span-4">
+                  <button onclick="addToOutboundCart()" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2 px-3 rounded-lg text-sm transition">
+                    + Thêm vào đơn
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="overflow-x-auto border rounded-lg">
+              <table class="w-full text-left text-sm">
+                <thead class="bg-slate-100 text-slate-600 text-xs uppercase">
+                  <tr>
+                    <th class="p-2.5">MaSP</th>
+                    <th class="p-2.5">Tên thiết bị</th>
+                    <th class="p-2.5 text-center">SL</th>
+                    <th class="p-2.5 text-right">Đơn giá</th>
+                    <th class="p-2.5 text-right">Thành tiền</th>
+                    <th class="p-2.5 text-center">Xóa</th>
+                  </tr>
+                </thead>
+                <tbody id="outboundCartBody" class="divide-y">
+                  <tr><td colspan="6" class="p-4 text-center text-slate-400 text-xs">Chưa có sản phẩm nào trong phiếu xuất</td></tr>
+                </tbody>
+                <tfoot class="bg-slate-50 font-bold text-slate-800">
+                  <tr>
+                    <td colspan="4" class="p-2.5 text-right">Tổng cộng thanh toán:</td>
+                    <td class="p-2.5 text-right text-indigo-700 text-base" id="outboundTotalAmount">0 đ</td>
+                    <td></td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            <div class="flex flex-wrap justify-end gap-2 pt-2">
+              <button onclick="clearOutboundCart()" class="px-4 py-2 border border-slate-300 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-50">Hủy đơn</button>
+              <button onclick="submitOutboundVoucher(true)" class="px-4 py-2.5 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-sm font-semibold shadow">
+                🖨️ Xuất Kho & In Phiếu QNC
+              </button>
+              <button onclick="submitOutboundVoucher(false)" class="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-bold shadow">
+                ✅ Xác Nhận Xuất Kho & Đồng Bộ
+              </button>
+            </div>
+          </div>
+
+          <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200/80 space-y-3 h-fit text-center">
+            <div class="flex items-center justify-between border-b pb-2">
+              <h3 class="font-bold text-slate-800 text-sm">📱 Mã VietQR Thanh Toán</h3>
+              <span class="text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-700">VietinBank</span>
+            </div>
+            <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 flex flex-col items-center justify-center">
+              <img id="outboundLiveQrImg" src="https://img.vietqr.io/image/ICB-110002954797-compact2.png?amount=0&addInfo=THANH%20TOAN%20QNC&accountName=CONG%20TY%20TIN%20HOC%20QNC" alt="VietQR VietinBank QNC" class="w-48 h-48 object-contain rounded-lg bg-white p-1 shadow-xs" />
+              <div class="mt-2 text-xs font-bold text-slate-800" id="qrAccountNameDisplay">CONG TY TIN HOC QNC</div>
+              <div class="text-xs font-mono font-semibold text-blue-700" id="qrAccountNoDisplay">STK: 110002954797 • VietinBank</div>
+              <div class="text-sm font-bold text-emerald-700 mt-1" id="qrAmountDisplay">0 đ</div>
+            </div>
+            <button type="button" onclick="openQrModalFromOutbound()" class="w-full py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-xs font-bold shadow-xs transition">
+              🔍 Phóng To Mã QR Cho Khách Quét
+            </button>
+            <p class="text-[11px] text-slate-500 leading-relaxed text-left">
+              Mã QR tự động điền sẵn <b>số tiền đơn hàng</b> và <b>mã phiếu xuất</b>. Khi bấm <b>Xuất Kho & In Phiếu QNC</b>, mã QR cũng tự động in kèm ở góc dưới phiếu.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: LỊCH SỬ GIAO DỊCH -->
+      <section id="tab-history" class="tab-section hidden space-y-4">
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200/80 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+          <div>
+            <h2 class="text-lg font-bold text-slate-800">🕒 Nhật Ký Nhập – Xuất Kho</h2>
+            <p class="text-xs text-slate-500">Ghi nhận đầy đủ người lập phiếu, đối tác và thời gian đồng bộ trên Google Sheets.</p>
+          </div>
+          <button onclick="exportFullReportExcel()" class="bg-slate-800 hover:bg-slate-700 text-white px-3.5 py-2 rounded-lg text-xs font-semibold">
+            📊 Xuất Báo Cáo Tổng Hợp (.xlsx)
+          </button>
+        </div>
+
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200/80 overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+              <thead class="bg-slate-800 text-white text-xs uppercase">
+                <tr>
+                  <th class="p-3">Mã Phiếu</th>
+                  <th class="p-3">Thời Gian</th>
+                  <th class="p-3">Loại</th>
+                  <th class="p-3">Đối Tác / Khách</th>
+                  <th class="p-3">Người Lập</th>
+                  <th class="p-3">Chi Tiết Mặt Hàng</th>
+                  <th class="p-3 text-right">Tổng Tiền</th>
+                  <th class="p-3 text-center">In Phiếu</th>
+                </tr>
+              </thead>
+              <tbody id="historyTableBody" class="divide-y divide-slate-200">
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: CẤU HÌNH CLOUD, USER & BOT TELEGRAM -->
+      <section id="tab-sync" class="tab-section hidden space-y-5">
+
+        <!-- QUẢN LÝ TÀI KHOẢN ĐĂNG NHẬP (ADMIN ONLY) -->
+        <div id="userManagementCard" class="bg-white p-5 rounded-xl shadow-sm border border-slate-200/80 space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b pb-3">
+            <div>
+              <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2">👥 Quản Lý Tài Khoản Đăng Nhập (User Login)</h2>
+              <p class="text-xs text-slate-500">Tạo tài khoản cho nhân viên kho và kỹ thuật viên. Danh sách User tự động đồng bộ lên sheet <b>Users</b> của Google Sheets.</p>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+            <div class="sm:col-span-3">
+              <input type="text" id="newUsername" placeholder="Tên đăng nhập (vd: ktv1)" class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm lowercase" />
+            </div>
+            <div class="sm:col-span-3">
+              <input type="text" id="newPassword" placeholder="Mật khẩu" class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm" />
+            </div>
+            <div class="sm:col-span-3">
+              <input type="text" id="newFullName" placeholder="Họ tên hiển thị (vd: Anh Tuấn)" class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm" />
+            </div>
+            <div class="sm:col-span-3 flex gap-2">
+              <select id="newUserRole" class="flex-1 px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-sm">
+                <option value="kythuat">Kỹ thuật / Bán hàng</option>
+                <option value="kho">Thủ kho</option>
+                <option value="admin">Quản trị (Admin)</option>
+              </select>
+              <button onclick="addNewUser()" class="bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-lg text-sm font-bold whitespace-nowrap">
+                + Tạo
+              </button>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto border rounded-lg">
+            <table class="w-full text-left text-sm">
+              <thead class="bg-slate-100 text-slate-700 text-xs uppercase">
+                <tr>
+                  <th class="p-2.5">Username</th>
+                  <th class="p-2.5">Họ Tên</th>
+                  <th class="p-2.5">Quyền Hạn</th>
+                  <th class="p-2.5">Mật Khẩu</th>
+                  <th class="p-2.5 text-center">Thao Tác</th>
+                </tr>
+              </thead>
+              <tbody id="usersTableBody" class="divide-y">
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Card 1: Kết nối Google Apps Script -->
+        <div id="cloudConfigCard" class="bg-white p-5 rounded-xl shadow-sm border border-slate-200/80 space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b pb-3">
+            <div>
+              <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2">☁️ Kết Nối Database Trung Tâm (Google Sheets)</h2>
+              <p class="text-xs text-slate-500">Dán URL Web App từ Google Apps Script vào đây để Windows, iOS và Bot Telegram dùng chung dữ liệu.</p>
+            </div>
+            <span id="syncLastTime" class="text-xs font-medium text-slate-500 bg-slate-100 px-2.5 py-1 rounded">Chưa đồng bộ</span>
+          </div>
+
+          <div class="space-y-2">
+            <label class="block text-xs font-bold text-slate-700">Google Apps Script Web App URL (https://script.google.com/macros/s/.../exec)</label>
+            <div class="flex flex-col sm:flex-row gap-2">
+              <input type="url" id="gasWebAppUrl" placeholder="Dán đường dẫn Web App Google Apps Script vào đây..." class="flex-1 px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm font-mono focus:ring-2 focus:ring-blue-500 outline-none" />
+              <button onclick="saveGasUrlAndPush()" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg text-sm font-bold shadow whitespace-nowrap">
+                💾 Lưu & Đẩy Dữ Liệu Lên Cloud
+              </button>
+              <button onclick="pullFromCloud(true)" class="bg-slate-800 hover:bg-slate-900 text-white px-4 py-2.5 rounded-lg text-sm font-semibold whitespace-nowrap">
+                ⬇️ Tải Từ Cloud Về
+              </button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2">
+            <div class="bg-slate-900 text-slate-100 p-4 rounded-xl space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold text-amber-400">1️⃣ Code Google Apps Script (Hỗ trợ cả KhoHang, LichSu & Users)</span>
+                <button onclick="copyCodeBlock('gasCodeBlock')" class="text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded border border-slate-700">Copy GAS</button>
+              </div>
+              <pre id="gasCodeBlock" class="bg-slate-950 p-3 rounded-lg text-[11px] font-mono text-emerald-300 overflow-x-auto max-h-72 leading-relaxed"></pre>
+            </div>
+
+            <div class="bg-slate-900 text-slate-100 p-4 rounded-xl space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold text-sky-400">2️⃣ Hàm đọc kho cho bot.py</span>
+                <button onclick="copyCodeBlock('pyBotCodeBlock')" class="text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded border border-slate-700">Copy Python</button>
+              </div>
+              <pre id="pyBotCodeBlock" class="bg-slate-950 p-3 rounded-lg text-[11px] font-mono text-sky-300 overflow-x-auto max-h-72 leading-relaxed">import requests
+import pandas as pd
+
+GAS_URL = "DAN_URL_GOOGLE_APPS_SCRIPT_CUA_BAN_VAO_DAY"
+
+def lay_du_lieu_kho():
+    res = requests.get(f"{GAS_URL}?action=getKho", timeout=10)
+    data = res.json()
+    if data.get("status") == "ok":
+        df = pd.DataFrame(data["inventory"])
+        df.to_excel("kho_hang.xlsx", index=False)
+        return df
+    return pd.read_excel("kho_hang.xlsx")</pre>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card Bank VietQR Config -->
+        <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200/80 space-y-3">
+          <div class="flex items-center justify-between border-b pb-2">
+            <h3 class="font-bold text-sm text-slate-800">🏦 Cấu Hình Tài Khoản Nhận Thanh Toán VietQR</h3>
+            <span class="text-xs text-emerald-700 font-medium">Mặc định: VietinBank QNC</span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-600 mb-1">Ngân hàng (Mã VietQR)</label>
+              <select id="bankCodeInput" class="w-full px-3 py-2 border rounded-lg text-xs bg-white">
+                <option value="ICB" selected>VietinBank (ICB)</option>
+                <option value="VCB">Vietcombank (VCB)</option>
+                <option value="BIDV">BIDV</option>
+                <option value="VBA">Agribank (VBA)</option>
+                <option value="MB">MB Bank (MB)</option>
+                <option value="TCB">Techcombank (TCB)</option>
+                <option value="ACB">ACB</option>
+                <option value="STB">Sacombank (STB)</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-600 mb-1">Số tài khoản</label>
+              <input type="text" id="bankAccNoInput" value="110002954797" class="w-full px-3 py-2 border rounded-lg text-xs font-mono font-bold" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-600 mb-1">Tên chủ tài khoản (Không dấu)</label>
+              <input type="text" id="bankAccNameInput" value="CONG TY TIN HOC QNC" class="w-full px-3 py-2 border rounded-lg text-xs uppercase font-semibold" />
+            </div>
+          </div>
+          <div>
+            <button onclick="saveBankConfig()" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold">💾 Lưu Thông Tin Ngân Hàng</button>
+          </div>
+        </div>
+
+        <!-- Card 2: Telegram Bot API -->
+        <div id="tgConfigCard" class="bg-white p-5 rounded-xl shadow-sm border border-slate-200/80 space-y-3">
+          <h3 class="font-bold text-sm text-slate-800">🤖 Tùy chọn thêm: Tự động báo cáo qua Telegram Bot API</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <input type="password" id="tgBotToken" placeholder="Bot Token (7123456:AAH...)" class="px-3 py-2 border rounded-lg text-xs" />
+            <input type="text" id="tgChatId" placeholder="Chat ID (-100123456789)" class="px-3 py-2 border rounded-lg text-xs" />
+            <label class="flex items-center gap-2 text-xs font-medium text-slate-700 px-3 py-2 bg-slate-50 rounded-lg border">
+              <input type="checkbox" id="tgAutoNotify" class="rounded text-blue-600" />
+              <span>Tự báo tin Telegram khi nhập/xuất</span>
+            </label>
+          </div>
+          <div class="flex gap-2">
+            <button onclick="saveTelegramConfig()" class="px-3.5 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-lg text-xs font-semibold">Lưu cấu hình Telegram</button>
+            <button onclick="sendExcelToTelegram()" class="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-xs font-semibold">
+              ✈️ Gửi file kho_hang.xlsx lên Telegram ngay
+            </button>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- MODAL: THÊM / SỬA MÃ SẢN PHẨM -->
+  <div id="productModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
+      <div class="flex justify-between items-center border-b pb-3">
+        <h3 id="modalTitle" class="font-bold text-base text-slate-800">Thêm Linh Kiện / Thiết Bị Mới</h3>
+        <button onclick="closeProductModal()" class="text-slate-400 hover:text-slate-700 text-xl font-bold">&times;</button>
+      </div>
+      <input type="hidden" id="editIndex" value="-1" />
+      <div class="space-y-3 text-sm">
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">MaSP (Mã nhóm) *</label>
+            <input type="text" id="mMaSP" list="maspSuggestions" placeholder="VD: CAMERA, SSD, RAM" class="w-full px-3 py-2 border rounded-lg uppercase font-semibold" />
+            <datalist id="maspSuggestions"></datalist>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Đơn vị tính *</label>
+            <input type="text" id="mDonVi" value="Cái" placeholder="Cái, Thẻ, Mét..." class="w-full px-3 py-2 border rounded-lg" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">TenSP (Tên đầy đủ sản phẩm) *</label>
+          <input type="text" id="mTenSP" placeholder="VD: Camera Dahua DH-IPC-HFW1230S1P..." class="w-full px-3 py-2 border rounded-lg" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Tồn kho hiện tại *</label>
+            <input type="number" id="mTonKho" value="1" min="0" class="w-full px-3 py-2 border rounded-lg font-semibold" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Giá bán (VNĐ) *</label>
+            <input type="number" id="mGiaBan" value="0" min="0" step="1000" class="w-full px-3 py-2 border rounded-lg font-semibold text-emerald-700" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Ghi chú (Vị trí kệ / Bảo hành)</label>
+          <input type="text" id="mGhiChu" placeholder="VD: Kệ A1 - Bảo hành 24T" class="w-full px-3 py-2 border rounded-lg" />
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2 border-t">
+        <button onclick="closeProductModal()" class="px-4 py-2 border rounded-lg text-sm font-medium text-slate-600">Hủy</button>
+        <button onclick="saveProductModal()" class="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-bold">Lưu & Đồng Bộ Cloud</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: PHÓNG TO MÃ QR THANH TOÁN CHO KHÁCH -->
+  <div id="qrPaymentModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-xs z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl text-center space-y-3 border border-slate-200">
+      <div class="flex justify-between items-center border-b pb-2">
+        <span class="font-bold text-sm text-slate-800">📱 Quét Mã Thanh Toán VietQR</span>
+        <button onclick="closeQrModal()" class="text-slate-400 hover:text-slate-700 text-2xl font-bold leading-none">&times;</button>
+      </div>
+      <div class="bg-gradient-to-b from-blue-50 to-white p-3 rounded-xl border border-blue-100">
+        <img id="modalQrImg" src="" alt="VietQR" class="w-64 h-64 mx-auto object-contain rounded-lg bg-white p-1.5 shadow" />
+      </div>
+      <div class="space-y-1">
+        <div id="modalQrAccName" class="font-bold text-sm text-slate-900">CONG TY TIN HOC QNC</div>
+        <div id="modalQrBankInfo" class="text-xs font-mono font-semibold text-blue-700">VietinBank • STK: 110002954797</div>
+        <div id="modalQrAmount" class="text-xl font-extrabold text-emerald-600 pt-1">0 đ</div>
+        <div id="modalQrContent" class="text-xs text-slate-500 bg-slate-100 py-1 px-2 rounded font-mono">ND: THANH TOAN QNC</div>
+      </div>
+      <button onclick="closeQrModal()" class="w-full py-2.5 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-sm font-bold">Đóng</button>
+    </div>
+  </div>
+
+  <!-- HIDDEN PRINT AREA -->
+  <div id="printArea" class="hidden"></div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed bottom-16 md:bottom-5 right-5 bg-slate-900 text-white px-4 py-3 rounded-xl shadow-lg text-sm font-medium transform translate-y-20 opacity-0 transition-all duration-300 z-50"></div>
+
+  <script>
+    const INITIAL_INVENTORY = [{"MaSP": "BKAV", "TenSP": "Phần mềm diệt virus BKAV Pro 1PC", "TonKho": 1, "GiaBan": 250000, "DonVi": "Thẻ", "GhiChu": ""}, {"MaSP": "CAMERA", "TenSP": "Camera Dahua IP xoay 360 độ 2MP ngoài trời", "TonKho": 2, "GiaBan": 25000000, "DonVi": "Cái", "GhiChu": "Kệ A1 - Bảo hành 24T"}, {"MaSP": "CAMERA", "TenSP": "Camera IP IMOU 4G IIPC-K7FP-3H0TE, 3MP, full color, quay 355°, đèn cảnh báo", "TonKho": 1, "GiaBan": 1350000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "CAMERA", "TenSP": "Camera Imou", "TonKho": 1, "GiaBan": 1100000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "CAMERA", "TenSP": "Camera quan sát IMOU IPC F52FP", "TonKho": 1, "GiaBan": 1200000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "CAPHDMI3M", "TenSP": "Cáp HDMI 3m", "TonKho": 1, "GiaBan": 150000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "CAPHDMI5M", "TenSP": "Cáp HDMI 5m", "TonKho": 1, "GiaBan": 200000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "CAPMANG", "TenSP": "Dây cáp mạng Cat6 (Thùng 305m)", "TonKho": 1, "GiaBan": 11000, "DonVi": "Mét", "GhiChu": "Kho tầng 1"}, {"MaSP": "CAPMAYIN", "TenSP": "Cáp máy USB in 1,5m", "TonKho": 1, "GiaBan": 90000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "CAPMAYIN", "TenSP": "Cáp máy USB in 3m", "TonKho": 1, "GiaBan": 150000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "CASE", "TenSP": "Case XIGMATEK MYX AIR 3F", "TonKho": 1, "GiaBan": 750000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "CASE", "TenSP": "Vỏ thùng máy tính VSP 2896", "TonKho": 1, "GiaBan": 250000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "CHUOTCODAY", "TenSP": "Chuột có dây Logitech B100", "TonKho": 1, "GiaBan": 130000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "CHUOTKODAY", "TenSP": "Chuột không dây Logitech B175", "TonKho": 1, "GiaBan": 220000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "CHUOTKODAY", "TenSP": "Chuột Không Dây DAREU LM135G", "TonKho": 1, "GiaBan": 200000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "CPU", "TenSP": "CPU INTEL CORE I5 14600KF", "TonKho": 1, "GiaBan": 5650000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "CPU", "TenSP": "CPU i3 14100 tray new", "TonKho": 1, "GiaBan": 3300000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "CUMDRUM", "TenSP": "Cụm drum", "TonKho": 1, "GiaBan": 550000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "DRUMMAYIN", "TenSP": "Thay drum", "TonKho": 1, "GiaBan": 180000, "DonVi": "Thanh", "GhiChu": ""}, {"MaSP": "FAN", "TenSP": "FAN CPU Gen 12 Socket 1700", "TonKho": 1, "GiaBan": 230000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "GATMAYIN", "TenSP": "Thay gat", "TonKho": 1, "GiaBan": 150000, "DonVi": "Thanh", "GhiChu": ""}, {"MaSP": "GIAYIN", "TenSP": "giấy in nhiệt K57 x 38 ( thùng 100 cuộn)", "TonKho": 1, "GiaBan": 450000, "DonVi": "Thùng", "GhiChu": ""}, {"MaSP": "HOPMUCCOQUAN", "TenSP": "Hộp mực máy in bán cơ quan", "TonKho": 1, "GiaBan": 600000, "DonVi": "Hộp", "GhiChu": ""}, {"MaSP": "HOPMUCMAYIN2", "TenSP": "Hộp mực máy in bán khách lẻ", "TonKho": 1, "GiaBan": 400000, "DonVi": "Hộp", "GhiChu": ""}, {"MaSP": "HUB", "TenSP": "Hub 5 cổng 100MB", "TonKho": 1, "GiaBan": 250000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "HUB", "TenSP": "Hub 5 cổng 1GB", "TonKho": 1, "GiaBan": 385000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "HUB", "TenSP": "Hub 8 cổng 100MB", "TonKho": 1, "GiaBan": 300000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "HUB", "TenSP": "Hub 8 cổng 1GB", "TonKho": 1, "GiaBan": 425000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "HUBUSSB", "TenSP": "Bộ chia 4 cổng USB 2.0 Ugreen 20277 màu đen", "TonKho": 1, "GiaBan": 220000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "IN2900", "TenSP": "Máy in Canon LBP 2900", "TonKho": 1, "GiaBan": 4200000, "DonVi": "Cái", "GhiChu": "Đang về hàng"}, {"MaSP": "LAPTOPCU", "TenSP": "Dell 7290 i5 8th/8/128/HD 12.5inch", "TonKho": 3, "GiaBan": 4200000, "DonVi": "Cái", "GhiChu": "Tặng kèm chuột, lót chuột, túi xách"}, {"MaSP": "LAPTOPCU", "TenSP": "Dell latitude 5320 i5/8/256 13.3inch", "TonKho": 2, "GiaBan": 5600000, "DonVi": "Cái", "GhiChu": "Tặng kèm chuột, lót chuột, túi xách"}, {"MaSP": "LOEPMAYIN", "TenSP": "Cụm Lô ép máy in", "TonKho": 1, "GiaBan": 280000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "LOSAYMAYIN", "TenSP": "Lô sấy máy in", "TonKho": 1, "GiaBan": 200000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "LOTCHUOT", "TenSP": "Lót chuột may viền (KT: 20*25)", "TonKho": 1, "GiaBan": 45000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "MAIN", "TenSP": "MAIN ASUS PRIME H610M K DDR4", "TonKho": 1, "GiaBan": 1740000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "MAIN", "TenSP": "Mainboard Asus B760M-A", "TonKho": 1, "GiaBan": 2850000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "MANHINH", "TenSP": "Màn hình LCD Dahua DHI-LM24-B221, 23.8 inch", "TonKho": 1, "GiaBan": 2200000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "MANHINH", "TenSP": "Màn hình LCD ASUS 25inch VG259Q5A FHD IPS 200Hz HDMI, DP", "TonKho": 1, "GiaBan": 2900000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "MANHINH", "TenSP": "Màn hình Dell E2225HM (21.5\" - FHD - 100Hz- 5ms (VGA-HDMI-DP)", "TonKho": 1, "GiaBan": 2450000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "MANHINH22IN", "TenSP": "Màn hình 22 in", "TonKho": 1, "GiaBan": 2000000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "PHIMLOGITECH", "TenSP": "Bàn phím Logitech K120", "TonKho": 1, "GiaBan": 250000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "PINLAPTOP", "TenSP": "Pin laptop Hp Pavilion HT03XL ZIN", "TonKho": 1, "GiaBan": 485000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "RAM", "TenSP": "DDR4 8GB", "TonKho": 1, "GiaBan": 1450000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "RAM", "TenSP": "Bộ nhớ RAM OCPC SUPPER CLOCK 8GB/3200MHz DDR4 (tản nhiệt)", "TonKho": 1, "GiaBan": 1650000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "SACMUC", "TenSP": "Sạc mực", "TonKho": 1, "GiaBan": 100000, "DonVi": "Bình", "GhiChu": ""}, {"MaSP": "SSD", "TenSP": "Ổ cứng 240 Lexar N100", "TonKho": 1, "GiaBan": 1750000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "SSD", "TenSP": "Ổ cứng SSD 512GB NVMe ADATA", "TonKho": 1, "GiaBan": 2500000, "DonVi": "Cái", "GhiChu": "Tủ kính 2 - Bảo hành 36T"}, {"MaSP": "SSD", "TenSP": "Ổ cứng SSD HIKSEMI (2.5inchSATA3) dung lượng 512GB P/N:HS-SSD-WAVE(S) 512G", "TonKho": 1, "GiaBan": 1900000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "SWITCH", "TenSP": "Switch MERCUSYS 6 cổng 10/100Mbps (4 cổng PoE+) MS106LP", "TonKho": 1, "GiaBan": 480000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "TRUCTU", "TenSP": "Trục từ máy in", "TonKho": 1, "GiaBan": 150000, "DonVi": "Cái", "GhiChu": ""}, {"MaSP": "WIFI", "TenSP": "Thiết bị thu phát wifi Ruijie RG-EW1200", "TonKho": 1, "GiaBan": 625000, "DonVi": "Cái", "GhiChu": ""}];
+    const GAS_SOURCE_TEXT = "function doGet(e) {\n  var ss = SpreadsheetApp.getActiveSpreadsheet();\n  var sheetKho = ss.getSheetByName('KhoHang');\n  if (!sheetKho) {\n    sheetKho = ss.insertSheet('KhoHang');\n    sheetKho.appendRow(['MaSP', 'TenSP', 'TonKho', 'GiaBan', 'DonVi', 'GhiChu']);\n  }\n  var sheetLs = ss.getSheetByName('LichSu');\n  if (!sheetLs) {\n    sheetLs = ss.insertSheet('LichSu');\n    sheetLs.appendRow(['MaPhieu', 'ThoiGian', 'Loai', 'HinhThuc', 'DoiTac', 'SDT', 'ChiTietJSON', 'TongTien', 'NguoiTao']);\n  }\n  var sheetUsers = ss.getSheetByName('Users');\n  if (!sheetUsers) {\n    sheetUsers = ss.insertSheet('Users');\n    sheetUsers.appendRow(['Username', 'Password', 'FullName', 'Role']);\n    sheetUsers.appendRow(['admin', 'qnc2026', 'Quản trị QNC', 'admin']);\n    sheetUsers.appendRow(['kho', '123456', 'Thủ kho QNC', 'kho']);\n    sheetUsers.appendRow(['kythuat', '123456', 'Kỹ thuật viên QNC', 'kythuat']);\n  }\n\n  var action = (e && e.parameter && e.parameter.action) ? e.parameter.action : 'getAll';\n  if (action === 'getKho') {\n    return jsonResponse({ status: 'ok', inventory: readInventory(sheetKho) });\n  }\n  \n  return jsonResponse({\n    status: 'ok',\n    inventory: readInventory(sheetKho),\n    transactions: readTransactions(sheetLs),\n    users: readUsers(sheetUsers)\n  });\n}\n\nfunction doPost(e) {\n  var lock = LockService.getScriptLock();\n  lock.waitLock(15000);\n  try {\n    var payload = JSON.parse(e.postData.contents);\n    var ss = SpreadsheetApp.getActiveSpreadsheet();\n    var sheetKho = ss.getSheetByName('KhoHang') || ss.insertSheet('KhoHang');\n    var sheetLs = ss.getSheetByName('LichSu') || ss.insertSheet('LichSu');\n    var sheetUsers = ss.getSheetByName('Users') || ss.insertSheet('Users');\n\n    if (payload.action === 'syncUsers' && Array.isArray(payload.users)) {\n      sheetUsers.clearContents();\n      var uRows = [['Username', 'Password', 'FullName', 'Role']];\n      payload.users.forEach(function(u) {\n        uRows.push([\n          String(u.username || '').trim().toLowerCase(),\n          String(u.password || '').trim(),\n          String(u.fullName || '').trim(),\n          String(u.role || 'kythuat').trim()\n        ]);\n      });\n      sheetUsers.getRange(1, 1, uRows.length, 4).setValues(uRows);\n      return jsonResponse({ status: 'ok' });\n    }\n\n    if (payload.action === 'syncAll' && Array.isArray(payload.inventory)) {\n      sheetKho.clearContents();\n      var rows = [['MaSP', 'TenSP', 'TonKho', 'GiaBan', 'DonVi', 'GhiChu']];\n      payload.inventory.forEach(function(item) {\n        rows.push([\n          String(item.MaSP || '').trim().toUpperCase(),\n          String(item.TenSP || '').trim(),\n          Number(item.TonKho || 0),\n          Number(item.GiaBan || 0),\n          String(item.DonVi || 'Cái').trim(),\n          item.GhiChu ? String(item.GhiChu).trim() : ''\n        ]);\n      });\n      sheetKho.getRange(1, 1, rows.length, 6).setValues(rows);\n\n      if (payload.transaction) {\n        if (sheetLs.getLastRow() === 0) {\n          sheetLs.appendRow(['MaPhieu', 'ThoiGian', 'Loai', 'HinhThuc', 'DoiTac', 'SDT', 'ChiTietJSON', 'TongTien', 'NguoiTao']);\n        }\n        var t = payload.transaction;\n        sheetLs.insertRowAfter(1);\n        sheetLs.getRange(2, 1, 1, 9).setValues([[\n          t.id || '',\n          t.time || '',\n          t.type || '',\n          t.subType || '',\n          t.partner || '',\n          t.phone || '',\n          JSON.stringify(t.items || []),\n          Number(t.total || 0),\n          t.createdBy || ''\n        ]]);\n      }\n      return jsonResponse({ status: 'ok', updatedAt: new Date().toISOString() });\n    }\n    return jsonResponse({ status: 'error', message: 'Invalid action' });\n  } catch (err) {\n    return jsonResponse({ status: 'error', message: err.toString() });\n  } finally {\n    lock.releaseLock();\n  }\n}\n\nfunction readInventory(sheet) {\n  var data = sheet.getDataRange().getValues();\n  var list = [];\n  for (var i = 1; i < data.length; i++) {\n    if (!data[i][0] && !data[i][1]) continue;\n    list.push({\n      MaSP: String(data[i][0] || '').trim().toUpperCase(),\n      TenSP: String(data[i][1] || '').trim(),\n      TonKho: Number(data[i][2] || 0),\n      GiaBan: Number(data[i][3] || 0),\n      DonVi: String(data[i][4] || 'Cái').trim(),\n      GhiChu: String(data[i][5] || '').trim()\n    });\n  }\n  return list;\n}\n\nfunction readTransactions(sheet) {\n  var data = sheet.getDataRange().getValues();\n  var list = [];\n  var limit = Math.min(data.length, 101);\n  for (var i = 1; i < limit; i++) {\n    if (!data[i][0]) continue;\n    var items = [];\n    try { items = JSON.parse(data[i][6] || '[]'); } catch (e) {}\n    list.push({\n      id: String(data[i][0]),\n      time: String(data[i][1]),\n      type: String(data[i][2]),\n      subType: String(data[i][3]),\n      partner: String(data[i][4]),\n      phone: String(data[i][5]),\n      items: items,\n      total: Number(data[i][7] || 0),\n      createdBy: String(data[i][8] || '')\n    });\n  }\n  return list;\n}\n\nfunction readUsers(sheet) {\n  var data = sheet.getDataRange().getValues();\n  var list = [];\n  for (var i = 1; i < data.length; i++) {\n    if (!data[i][0]) continue;\n    list.push({\n      username: String(data[i][0]).trim().toLowerCase(),\n      password: String(data[i][1]).trim(),\n      fullName: String(data[i][2]).trim(),\n      role: String(data[i][3] || 'kythuat').trim()\n    });\n  }\n  return list;\n}\n\nfunction jsonResponse(obj) {\n  return ContentService.createTextOutput(JSON.stringify(obj))\n    .setMimeType(ContentService.MimeType.JSON);\n}";
+
+    const DEFAULT_USERS = [
+      { username: 'admin', password: 'qnc2026', fullName: 'Quản trị QNC', role: 'admin' },
+      { username: 'kho', password: '123456', fullName: 'Thủ kho QNC', role: 'kho' },
+      { username: 'kythuat', password: '123456', fullName: 'Kỹ thuật viên QNC', role: 'kythuat' }
+    ];
+
+    let usersList = [];
+    let currentUser = null;
+    let inventory = [];
+    let transactions = [];
+    let inboundCart = [];
+    let outboundCart = [];
+    let onlyLowStock = false;
+
+    function initApp() {
+      document.getElementById('gasCodeBlock').textContent = GAS_SOURCE_TEXT;
+
+      const savedUsers = localStorage.getItem('qnc_warehouse_users_v1');
+      if (savedUsers) {
+        usersList = JSON.parse(savedUsers);
+      } else {
+        usersList = JSON.parse(JSON.stringify(DEFAULT_USERS));
+        localStorage.setItem('qnc_warehouse_users_v1', JSON.stringify(usersList));
+      }
+
+      const savedInv = localStorage.getItem('qnc_warehouse_inventory_v2');
+      const savedTx = localStorage.getItem('qnc_warehouse_transactions_v2');
+      if (savedInv) {
+        inventory = JSON.parse(savedInv);
+      } else {
+        inventory = JSON.parse(JSON.stringify(INITIAL_INVENTORY));
+        saveLocalState();
+      }
+      if (savedTx) {
+        transactions = JSON.parse(savedTx);
+      }
+
+      const savedGasUrl = localStorage.getItem('qnc_gas_url') || '';
+      document.getElementById('gasWebAppUrl').value = savedGasUrl;
+      document.getElementById('tgBotToken').value = localStorage.getItem('qnc_tg_token') || '';
+      document.getElementById('tgChatId').value = localStorage.getItem('qnc_tg_chatid') || '';
+      document.getElementById('tgAutoNotify').checked = localStorage.getItem('qnc_tg_autonotify') === 'true';
+      const bCfg = getBankConfig();
+      if (document.getElementById('bankCodeInput')) document.getElementById('bankCodeInput').value = bCfg.bankCode;
+      if (document.getElementById('bankAccNoInput')) document.getElementById('bankAccNoInput').value = bCfg.accNo;
+      if (document.getElementById('bankAccNameInput')) document.getElementById('bankAccNameInput').value = bCfg.accName;
+      updateLiveOutboundQr(0);
+
+      // Check existing login session
+      const sessionUserStr = localStorage.getItem('qnc_current_user') || sessionStorage.getItem('qnc_current_user');
+      if (sessionUserStr) {
+        try {
+          currentUser = JSON.parse(sessionUserStr);
+          enterApp();
+        } catch (e) {}
+      }
+
+      if (savedGasUrl) {
+        pullFromCloud(false);
+      }
+    }
+
+    function toggleQuickAccounts() {
+      const box = document.getElementById('quickAccountsBox');
+      box.classList.toggle('hidden');
+    }
+
+    function handleLogin(e) {
+      e.preventDefault();
+      const uName = document.getElementById('loginUsername').value.trim().toLowerCase();
+      const uPass = document.getElementById('loginPassword').value.trim();
+      const remember = document.getElementById('loginRemember').checked;
+      const errBox = document.getElementById('loginErrorMsg');
+
+      const found = usersList.find(u => u.username.toLowerCase() === uName && u.password === uPass);
+      if (!found) {
+        errBox.textContent = '❌ Sai tên đăng nhập hoặc mật khẩu!';
+        errBox.classList.remove('hidden');
+        return;
+      }
+
+      errBox.classList.add('hidden');
+      currentUser = found;
+      if (remember) {
+        localStorage.setItem('qnc_current_user', JSON.stringify(found));
+      } else {
+        sessionStorage.setItem('qnc_current_user', JSON.stringify(found));
+      }
+      enterApp();
+    }
+
+    function logoutUser() {
+      localStorage.removeItem('qnc_current_user');
+      sessionStorage.removeItem('qnc_current_user');
+      currentUser = null;
+      document.getElementById('appShell').classList.add('hidden');
+      document.getElementById('loginOverlay').classList.remove('hidden');
+      document.getElementById('loginPassword').value = '';
+    }
+
+    function getRoleLabel(role) {
+      if (role === 'admin') return 'Quản trị viên';
+      if (role === 'kho') return 'Thủ kho';
+      return 'Kỹ thuật / Bán hàng';
+    }
+
+    function enterApp() {
+      document.getElementById('loginOverlay').classList.add('hidden');
+      document.getElementById('appShell').classList.remove('hidden');
+
+      document.getElementById('currentUserDisplay').textContent = currentUser.fullName || currentUser.username;
+      document.getElementById('currentRoleDisplay').textContent = getRoleLabel(currentUser.role);
+      document.getElementById('inStaff').value = currentUser.fullName || currentUser.username;
+
+      applyRolePermissions();
+      updateVoucherCodes();
+      refreshAll();
+    }
+
+    function applyRolePermissions() {
+      const role = currentUser.role;
+      const isAdmin = role === 'admin';
+      const isKTV = role === 'kythuat';
+
+      // Chỉ Admin mới thấy khung Quản lý User
+      document.getElementById('userManagementCard').style.display = isAdmin ? 'block' : 'none';
+
+      // Kỹ thuật viên không nhập kho / không sửa giá gốc / không import đè Excel
+      document.getElementById('nav-inbound').style.display = isKTV ? 'none' : 'inline-block';
+      document.getElementById('mnav-inbound').style.display = isKTV ? 'none' : 'flex';
+      document.getElementById('btnAddProduct').style.display = isKTV ? 'none' : 'flex';
+      document.getElementById('btnImportExcelWrap').style.display = isAdmin ? 'flex' : 'none';
+    }
+
+    // USER MANAGEMENT FUNCTIONS
+    function renderUsersTable() {
+      const tbody = document.getElementById('usersTableBody');
+      if (!tbody) return;
+      tbody.innerHTML = '';
+      usersList.forEach((u, idx) => {
+        const isProtected = u.username === 'admin';
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td class="p-2.5 font-mono font-bold text-blue-700">${u.username}</td>
+          <td class="p-2.5 font-medium">${u.fullName}</td>
+          <td class="p-2.5 text-xs">
+            <span class="px-2 py-0.5 rounded-full font-semibold ${u.role === 'admin' ? 'bg-purple-100 text-purple-800' : (u.role === 'kho' ? 'bg-emerald-100 text-emerald-800' : 'bg-sky-100 text-sky-800')}">
+              ${getRoleLabel(u.role)}
+            </span>
+          </td>
+          <td class="p-2.5 font-mono text-xs text-slate-600">${u.password}</td>
+          <td class="p-2.5 text-center space-x-1">
+            <button onclick="changeUserPassword(${idx})" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 rounded text-xs font-medium">🔑 Đổi MK</button>
+            ${!isProtected ? `<button onclick="deleteUser(${idx})" class="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded text-xs font-medium">Xóa</button>` : ''}
+          </td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    async function addNewUser() {
+      const username = document.getElementById('newUsername').value.trim().toLowerCase();
+      const password = document.getElementById('newPassword').value.trim();
+      const fullName = document.getElementById('newFullName').value.trim();
+      const role = document.getElementById('newUserRole').value;
+
+      if (!username || !password || !fullName) {
+        alert('Vui lòng nhập đầy đủ Tên đăng nhập, Mật khẩu và Họ tên!');
+        return;
+      }
+      if (usersList.some(u => u.username === username)) {
+        alert('Tên đăng nhập này đã tồn tại!');
+        return;
+      }
+
+      usersList.push({ username, password, fullName, role });
+      localStorage.setItem('qnc_warehouse_users_v1', JSON.stringify(usersList));
+      document.getElementById('newUsername').value = '';
+      document.getElementById('newPassword').value = '';
+      document.getElementById('newFullName').value = '';
+      renderUsersTable();
+      showToast(`✅ Đã tạo tài khoản "${username}"!`);
+      await syncUsersToCloud();
+    }
+
+    async function changeUserPassword(idx) {
+      const newPass = prompt(`Nhập mật khẩu mới cho tài khoản "${usersList[idx].username}":`, usersList[idx].password);
+      if (newPass && newPass.trim()) {
+        usersList[idx].password = newPass.trim();
+        localStorage.setItem('qnc_warehouse_users_v1', JSON.stringify(usersList));
+        renderUsersTable();
+        showToast('✅ Đã cập nhật mật khẩu!');
+        await syncUsersToCloud();
+      }
+    }
+
+    async function deleteUser(idx) {
+      if (!confirm(`Xóa tài khoản "${usersList[idx].username}"?`)) return;
+      usersList.splice(idx, 1);
+      localStorage.setItem('qnc_warehouse_users_v1', JSON.stringify(usersList));
+      renderUsersTable();
+      showToast('🗑️ Đã xóa tài khoản!');
+      await syncUsersToCloud();
+    }
+
+    async function syncUsersToCloud() {
+      const gasUrl = (localStorage.getItem('qnc_gas_url') || '').trim();
+      if (!gasUrl) return;
+      try {
+        await fetch(gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'syncUsers', users: usersList })
+        });
+      } catch (e) {}
+    }
+
+    function saveLocalState() {
+      localStorage.setItem('qnc_warehouse_inventory_v2', JSON.stringify(inventory));
+      localStorage.setItem('qnc_warehouse_transactions_v2', JSON.stringify(transactions));
+    }
+
+    function setCloudBadge(state, text) {
+      const badge = document.getElementById('cloudStatusBadge');
+      badge.className = 'cursor-pointer text-[10px] sm:text-xs px-2 py-0.5 rounded-full font-medium border ';
+      if (state === 'ok') {
+        badge.className += 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
+      } else if (state === 'syncing') {
+        badge.className += 'bg-sky-500/20 text-sky-300 border-sky-500/40';
+      } else if (state === 'error') {
+        badge.className += 'bg-rose-500/20 text-rose-300 border-rose-500/40';
+      } else {
+        badge.className += 'bg-amber-500/20 text-amber-300 border-amber-500/40';
+      }
+      badge.textContent = text;
+    }
+
+    async function pushToCloud(txRecord = null) {
+      const gasUrl = (localStorage.getItem('qnc_gas_url') || '').trim();
+      if (!gasUrl) return;
+
+      setCloudBadge('syncing', '☁️ Đang đồng bộ...');
+      try {
+        const res = await fetch(gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'syncAll',
+            inventory: inventory,
+            transaction: txRecord
+          })
+        });
+        const data = await res.json();
+        if (data.status === 'ok') {
+          const timeStr = new Date().toLocaleTimeString('vi-VN');
+          setCloudBadge('ok', '🟢 Cloud Đã Đồng Bộ');
+          document.getElementById('syncLastTime').textContent = 'Đồng bộ lúc ' + timeStr;
+        } else {
+          setCloudBadge('error', '🔴 Lỗi Cloud');
+        }
+      } catch (err) {
+        setCloudBadge('error', '🔴 Mất kết nối Cloud');
+      }
+    }
+
+    async function pullFromCloud(notifyUser = true) {
+      const gasUrl = (localStorage.getItem('qnc_gas_url') || '').trim();
+      if (!gasUrl) {
+        if (notifyUser) {
+          switchTab('sync');
+          alert('Vui lòng dán Google Apps Script Web App URL vào ô cấu hình trước!');
+        }
+        return;
+      }
+
+      setCloudBadge('syncing', '🔄 Đang tải...');
+      try {
+        const res = await fetch(`${gasUrl}?action=getAll&t=${Date.now()}`);
+        const data = await res.json();
+        if (data.status === 'ok') {
+          if (Array.isArray(data.inventory) && data.inventory.length > 0) {
+            inventory = data.inventory;
+          }
+          if (Array.isArray(data.transactions)) {
+            transactions = data.transactions;
+          }
+          if (Array.isArray(data.users) && data.users.length > 0) {
+            usersList = data.users;
+            localStorage.setItem('qnc_warehouse_users_v1', JSON.stringify(usersList));
+          }
+          saveLocalState();
+          updateVoucherCodes();
+          refreshAll();
+          const timeStr = new Date().toLocaleTimeString('vi-VN');
+          setCloudBadge('ok', '🟢 Cloud Đã Đồng Bộ');
+          document.getElementById('syncLastTime').textContent = 'Cập nhật lúc ' + timeStr;
+          if (notifyUser) showToast('✅ Đã tải dữ liệu & danh sách User mới nhất từ Cloud!');
+        } else {
+          setCloudBadge('error', '🔴 Lỗi dữ liệu Cloud');
+        }
+      } catch (err) {
+        setCloudBadge('error', '🔴 Lỗi kết nối Cloud');
+        if (notifyUser) showToast('⚠️ Không kết nối được Google Sheets, đang dùng bản lưu offline.');
+      }
+    }
+
+    async function saveGasUrlAndPush() {
+      const url = document.getElementById('gasWebAppUrl').value.trim();
+      if (!url || !url.startsWith('https://script.google.com/')) {
+        alert('URL chưa đúng định dạng Google Apps Script (bắt đầu bằng https://script.google.com/...)');
+        return;
+      }
+      localStorage.setItem('qnc_gas_url', url);
+      showToast('⏳ Đang đẩy dữ liệu kho & tài khoản lên Google Sheets...');
+      await pushToCloud(null);
+      await syncUsersToCloud();
+      showToast('✅ Đã kết nối & đồng bộ xong với Google Sheets!');
+    }
+
+    function refreshAll() {
+      updateKPIs();
+      populateGroupDropdowns();
+      renderInventory();
+      populateProductSelects();
+      renderHistory();
+      renderUsersTable();
+    }
+
+    function formatVND(num) {
+      return Number(num || 0).toLocaleString('vi-VN') + ' đ';
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.remove('translate-y-20', 'opacity-0');
+      setTimeout(() => {
+        t.classList.add('translate-y-20', 'opacity-0');
+      }, 3000);
+    }
+
+    function switchTab(tabName) {
+      document.querySelectorAll('.tab-section').forEach(el => el.classList.add('hidden'));
+      document.getElementById('tab-' + tabName).classList.remove('hidden');
+
+      document.querySelectorAll('.nav-btn').forEach(btn => {
+        btn.classList.remove('bg-blue-600', 'text-white');
+        btn.classList.add('text-slate-300');
+      });
+      const activeNav = document.getElementById('nav-' + tabName);
+      if (activeNav) {
+        activeNav.classList.add('bg-blue-600', 'text-white');
+        activeNav.classList.remove('text-slate-300');
+      }
+
+      document.querySelectorAll('.mnav-btn').forEach(btn => {
+        btn.classList.remove('text-blue-600', 'font-semibold');
+        btn.classList.add('text-slate-500');
+      });
+      const activeMNav = document.getElementById('mnav-' + tabName);
+      if (activeMNav) {
+        activeMNav.classList.add('text-blue-600', 'font-semibold');
+        activeMNav.classList.remove('text-slate-500');
+      }
+    }
+
+    function updateKPIs() {
+      const totalSkus = inventory.length;
+      const groups = new Set(inventory.map(i => i.MaSP));
+      const totalQty = inventory.reduce((sum, i) => sum + Number(i.TonKho || 0), 0);
+      const totalVal = inventory.reduce((sum, i) => sum + (Number(i.TonKho || 0) * Number(i.GiaBan || 0)), 0);
+      const lowCount = inventory.filter(i => Number(i.TonKho || 0) <= 1).length;
+
+      document.getElementById('badgeCount').textContent = totalSkus;
+      document.getElementById('kpiTotalSkus').textContent = totalSkus;
+      document.getElementById('kpiTotalGroups').textContent = `${groups.size} nhóm MaSP`;
+      document.getElementById('kpiTotalQty').textContent = totalQty.toLocaleString('vi-VN');
+      document.getElementById('kpiTotalValue').textContent = formatVND(totalVal);
+      document.getElementById('kpiLowStock').textContent = lowCount;
+    }
+
+    function populateGroupDropdowns() {
+      const groups = [...new Set(inventory.map(i => i.MaSP))].sort();
+      const filterSel = document.getElementById('groupFilter');
+      const currentVal = filterSel.value;
+      filterSel.innerHTML = '<option value="">Tất cả MaSP (' + groups.length + ')</option>';
+      const datalist = document.getElementById('maspSuggestions');
+      datalist.innerHTML = '';
+
+      groups.forEach(g => {
+        const opt = document.createElement('option');
+        opt.value = g;
+        opt.textContent = g;
+        filterSel.appendChild(opt);
+
+        const dopt = document.createElement('option');
+        dopt.value = g;
+        datalist.appendChild(dopt);
+      });
+      filterSel.value = currentVal;
+    }
+
+    function toggleLowStockFilter() {
+      onlyLowStock = !onlyLowStock;
+      const btn = document.getElementById('btnLowFilter');
+      if (onlyLowStock) {
+        btn.classList.add('bg-amber-100', 'border-amber-400', 'text-amber-800');
+      } else {
+        btn.classList.remove('bg-amber-100', 'border-amber-400', 'text-amber-800');
+      }
+      renderInventory();
+    }
+
+    function filterLowStock() {
+      switchTab('inventory');
+      onlyLowStock = true;
+      document.getElementById('btnLowFilter').classList.add('bg-amber-100', 'border-amber-400', 'text-amber-800');
+      renderInventory();
+    }
+
+    function renderInventory() {
+      const q = document.getElementById('searchInput').value.toLowerCase().trim();
+      const grp = document.getElementById('groupFilter').value;
+      const tbody = document.getElementById('inventoryTableBody');
+      tbody.innerHTML = '';
+
+      const isKTV = currentUser && currentUser.role === 'kythuat';
+
+      let filtered = inventory.map((item, idx) => ({ ...item, _idx: idx })).filter(item => {
+        const matchQ = !q || item.MaSP.toLowerCase().includes(q) || item.TenSP.toLowerCase().includes(q) || (item.GhiChu && item.GhiChu.toLowerCase().includes(q));
+        const matchG = !grp || item.MaSP === grp;
+        const matchLow = !onlyLowStock || Number(item.TonKho) <= 1;
+        return matchQ && matchG && matchLow;
+      });
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="8" class="p-6 text-center text-slate-400">Không tìm thấy linh kiện phù hợp</td></tr>';
+        return;
+      }
+
+      filtered.forEach((item, i) => {
+        const qty = Number(item.TonKho || 0);
+        let qtyBadge = `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">${qty}</span>`;
+        if (qty === 0) qtyBadge = `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-700">Hết (0)</span>`;
+        else if (qty === 1) qtyBadge = `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800">${qty}</span>`;
+
+        const tr = document.createElement('tr');
+        tr.className = 'hover:bg-slate-50 transition';
+        tr.innerHTML = `
+          <td class="py-2.5 px-3 text-center text-slate-400 text-xs">${i + 1}</td>
+          <td class="py-2.5 px-3 font-mono font-bold text-xs text-blue-700">${item.MaSP}</td>
+          <td class="py-2.5 px-3 font-medium text-slate-800">${item.TenSP}</td>
+          <td class="py-2.5 px-3 text-center">${qtyBadge}</td>
+          <td class="py-2.5 px-3 text-right font-semibold text-slate-700">${Number(item.GiaBan).toLocaleString('vi-VN')}</td>
+          <td class="py-2.5 px-3 text-center text-slate-600 text-xs">${item.DonVi}</td>
+          <td class="py-2.5 px-3 text-xs text-slate-500">${item.GhiChu || '—'}</td>
+          <td class="py-2.5 px-3 text-center whitespace-nowrap">
+            ${!isKTV ? `<button onclick="quickInbound(${item._idx})" class="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded text-xs font-semibold mr-1" title="Nhập thêm">+Nhập</button>` : ''}
+            <button onclick="quickOutbound(${item._idx})" class="px-2 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded text-xs font-semibold mr-1" title="Xuất bán">-Xuất</button>
+            ${!isKTV ? `<button onclick="openEditProductModal(${item._idx})" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-xs" title="Sửa">✏️</button>` : ''}
+          </td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    function quickInbound(idx) {
+      switchTab('inbound');
+      document.getElementById('inProductSelect').value = idx;
+      onSelectInboundProduct();
+      document.getElementById('inQty').focus();
+    }
+
+    function quickOutbound(idx) {
+      switchTab('outbound');
+      document.getElementById('outProductSelect').value = idx;
+      onSelectOutboundProduct();
+      document.getElementById('outQty').focus();
+    }
+
+    function populateProductSelects() {
+      const inSel = document.getElementById('inProductSelect');
+      const outSel = document.getElementById('outProductSelect');
+      inSel.innerHTML = '';
+      outSel.innerHTML = '';
+
+      inventory.forEach((item, idx) => {
+        const label = `[${item.MaSP}] ${item.TenSP} (Tồn: ${item.TonKho} ${item.DonVi})`;
+        const opt1 = document.createElement('option');
+        opt1.value = idx;
+        opt1.textContent = label;
+        inSel.appendChild(opt1);
+
+        const opt2 = document.createElement('option');
+        opt2.value = idx;
+        opt2.textContent = label;
+        outSel.appendChild(opt2);
+      });
+
+      onSelectInboundProduct();
+      onSelectOutboundProduct();
+    }
+
+    function onSelectInboundProduct() {
+      const idx = document.getElementById('inProductSelect').value;
+      if (inventory[idx]) {
+        document.getElementById('inNoteUpdate').value = inventory[idx].GhiChu || '';
+      }
+    }
+
+    function onSelectOutboundProduct() {
+      const idx = document.getElementById('outProductSelect').value;
+      if (inventory[idx]) {
+        document.getElementById('outPrice').value = inventory[idx].GiaBan || 0;
+      }
+    }
+
+    function openAddProductModal() {
+      document.getElementById('modalTitle').textContent = 'Thêm Linh Kiện / Thiết Bị Mới';
+      document.getElementById('editIndex').value = '-1';
+      document.getElementById('mMaSP').value = '';
+      document.getElementById('mTenSP').value = '';
+      document.getElementById('mTonKho').value = '1';
+      document.getElementById('mGiaBan').value = '0';
+      document.getElementById('mDonVi').value = 'Cái';
+      document.getElementById('mGhiChu').value = '';
+      document.getElementById('productModal').classList.remove('hidden');
+    }
+
+    function openEditProductModal(idx) {
+      const item = inventory[idx];
+      document.getElementById('modalTitle').textContent = 'Cập Nhật Thông Tin Sản Phẩm';
+      document.getElementById('editIndex').value = idx;
+      document.getElementById('mMaSP').value = item.MaSP;
+      document.getElementById('mTenSP').value = item.TenSP;
+      document.getElementById('mTonKho').value = item.TonKho;
+      document.getElementById('mGiaBan').value = item.GiaBan;
+      document.getElementById('mDonVi').value = item.DonVi;
+      document.getElementById('mGhiChu').value = item.GhiChu || '';
+      document.getElementById('productModal').classList.remove('hidden');
+    }
+
+    function closeProductModal() {
+      document.getElementById('productModal').classList.add('hidden');
+    }
+
+    async function saveProductModal() {
+      const idx = parseInt(document.getElementById('editIndex').value);
+      const ma = document.getElementById('mMaSP').value.trim().toUpperCase();
+      const ten = document.getElementById('mTenSP').value.trim();
+      const ton = parseInt(document.getElementById('mTonKho').value) || 0;
+      const gia = parseInt(document.getElementById('mGiaBan').value) || 0;
+      const dv = document.getElementById('mDonVi').value.trim() || 'Cái';
+      const gc = document.getElementById('mGhiChu').value.trim();
+
+      if (!ma || !ten) {
+        alert('Vui lòng nhập đầy đủ MaSP và TenSP!');
+        return;
+      }
+
+      const obj = { MaSP: ma, TenSP: ten, TonKho: ton, GiaBan: gia, DonVi: dv, GhiChu: gc };
+      if (idx >= 0) {
+        inventory[idx] = obj;
+        showToast('✅ Đã cập nhật thông tin sản phẩm');
+      } else {
+        inventory.push(obj);
+        inventory.sort((a, b) => a.MaSP.localeCompare(b.MaSP));
+        showToast('✅ Đã thêm mã sản phẩm mới vào kho');
+      }
+
+      saveLocalState();
+      refreshAll();
+      closeProductModal();
+      await pushToCloud(null);
+    }
+
+    // INBOUND LOGIC
+    function addToInboundCart() {
+      const idx = parseInt(document.getElementById('inProductSelect').value);
+      const qty = parseInt(document.getElementById('inQty').value) || 0;
+      const cost = parseInt(document.getElementById('inCostPrice').value) || 0;
+      const note = document.getElementById('inNoteUpdate').value.trim();
+
+      if (qty <= 0) {
+        alert('Số lượng nhập phải lớn hơn 0');
+        return;
+      }
+
+      const item = inventory[idx];
+      inboundCart.push({
+        invIndex: idx,
+        MaSP: item.MaSP,
+        TenSP: item.TenSP,
+        DonVi: item.DonVi,
+        qty: qty,
+        costPrice: cost,
+        newNote: note
+      });
+      renderInboundCart();
+    }
+
+    function renderInboundCart() {
+      const tbody = document.getElementById('inboundCartBody');
+      if (inboundCart.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="p-4 text-center text-slate-400 text-xs">Chưa có linh kiện nào trong phiếu nhập</td></tr>';
+        return;
+      }
+      tbody.innerHTML = '';
+      inboundCart.forEach((c, i) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td class="p-2.5 font-mono font-bold text-xs text-blue-700">${c.MaSP}</td>
+          <td class="p-2.5 text-xs font-medium">${c.TenSP}</td>
+          <td class="p-2.5 text-center font-bold text-emerald-700">+${c.qty} ${c.DonVi}</td>
+          <td class="p-2.5 text-right text-xs">${c.costPrice ? formatVND(c.costPrice) : '—'}</td>
+          <td class="p-2.5 text-xs text-slate-500">${c.newNote || '—'}</td>
+          <td class="p-2.5 text-center"><button onclick="inboundCart.splice(${i},1);renderInboundCart()" class="text-rose-500 font-bold">✕</button></td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    function clearInboundCart() {
+      inboundCart = [];
+      renderInboundCart();
+    }
+
+    async function submitInboundVoucher() {
+      if (inboundCart.length === 0) {
+        alert('Vui lòng thêm ít nhất 1 sản phẩm vào phiếu nhập!');
+        return;
+      }
+      const supplier = document.getElementById('inSupplier').value.trim() || 'Nhà cung cấp';
+      const staff = document.getElementById('inStaff').value.trim() || (currentUser ? currentUser.fullName : 'Kho QNC');
+      const code = document.getElementById('inboundVoucherCode').textContent;
+
+      let totalAmount = 0;
+      inboundCart.forEach(c => {
+        inventory[c.invIndex].TonKho = Number(inventory[c.invIndex].TonKho || 0) + c.qty;
+        if (c.newNote) {
+          inventory[c.invIndex].GhiChu = c.newNote;
+        }
+        totalAmount += (c.qty * c.costPrice);
+      });
+
+      const txRecord = {
+        id: code,
+        time: new Date().toLocaleString('vi-VN'),
+        type: 'NHẬP KHO',
+        subType: 'Nhập hàng',
+        partner: `${supplier} (Nhận: ${staff})`,
+        phone: '',
+        items: JSON.parse(JSON.stringify(inboundCart)),
+        total: totalAmount,
+        createdBy: currentUser ? currentUser.fullName : staff
+      };
+
+      transactions.unshift(txRecord);
+      saveLocalState();
+      clearInboundCart();
+      updateVoucherCodes();
+      refreshAll();
+      showToast(`✅ Đã hoàn tất phiếu nhập ${code} & cộng tồn kho!`);
+
+      await pushToCloud(txRecord);
+      if (document.getElementById('tgAutoNotify').checked) {
+        sendTelegramMessage(txRecord);
+      }
+    }
+
+    // OUTBOUND LOGIC
+    function addToOutboundCart() {
+      const idx = parseInt(document.getElementById('outProductSelect').value);
+      const qty = parseInt(document.getElementById('outQty').value) || 0;
+      const price = parseInt(document.getElementById('outPrice').value) || 0;
+      const serial = document.getElementById('outSerial').value.trim();
+
+      const item = inventory[idx];
+      if (qty <= 0) {
+        alert('Số lượng xuất phải lớn hơn 0');
+        return;
+      }
+      if (qty > Number(item.TonKho)) {
+        alert(`Cảnh báo: Tồn kho hiện tại của "${item.TenSP}" chỉ còn ${item.TonKho} ${item.DonVi}!`);
+        return;
+      }
+
+      outboundCart.push({
+        invIndex: idx,
+        MaSP: item.MaSP,
+        TenSP: item.TenSP,
+        DonVi: item.DonVi,
+        qty: qty,
+        price: price,
+        serial: serial
+      });
+      document.getElementById('outSerial').value = '';
+      renderOutboundCart();
+    }
+
+    function renderOutboundCart() {
+      const tbody = document.getElementById('outboundCartBody');
+      if (outboundCart.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="p-4 text-center text-slate-400 text-xs">Chưa có sản phẩm nào trong phiếu xuất</td></tr>';
+        document.getElementById('outboundTotalAmount').textContent = '0 đ';
+        updateLiveOutboundQr(0);
+        return;
+      }
+      tbody.innerHTML = '';
+      let total = 0;
+      outboundCart.forEach((c, i) => {
+        const lineTotal = c.qty * c.price;
+        total += lineTotal;
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td class="p-2.5 font-mono font-bold text-xs text-indigo-700">${c.MaSP}</td>
+          <td class="p-2.5 text-xs">
+            <div class="font-medium">${c.TenSP}</div>
+            ${c.serial ? `<div class="text-[11px] text-slate-500">SN/BH: ${c.serial}</div>` : ''}
+          </td>
+          <td class="p-2.5 text-center font-bold">${c.qty} ${c.DonVi}</td>
+          <td class="p-2.5 text-right text-xs">${Number(c.price).toLocaleString('vi-VN')}</td>
+          <td class="p-2.5 text-right font-semibold text-xs">${Number(lineTotal).toLocaleString('vi-VN')}</td>
+          <td class="p-2.5 text-center"><button onclick="outboundCart.splice(${i},1);renderOutboundCart()" class="text-rose-500 font-bold">✕</button></td>
+        `;
+        tbody.appendChild(tr);
+      });
+      document.getElementById('outboundTotalAmount').textContent = formatVND(total);
+      updateLiveOutboundQr(total);
+    }
+
+    function clearOutboundCart() {
+      outboundCart = [];
+      renderOutboundCart();
+    }
+
+    async function submitOutboundVoucher(shouldPrint) {
+      if (outboundCart.length === 0) {
+        alert('Vui lòng thêm ít nhất 1 sản phẩm vào phiếu xuất!');
+        return;
+      }
+      const outType = document.getElementById('outType').value;
+      const customer = document.getElementById('outCustomer').value.trim() || 'Khách lẻ';
+      const phone = document.getElementById('outPhone').value.trim();
+      const code = document.getElementById('outboundVoucherCode').textContent;
+
+      let totalAmount = 0;
+      outboundCart.forEach(c => {
+        inventory[c.invIndex].TonKho = Math.max(0, Number(inventory[c.invIndex].TonKho || 0) - c.qty);
+        totalAmount += (c.qty * c.price);
+      });
+
+      const txRecord = {
+        id: code,
+        time: new Date().toLocaleString('vi-VN'),
+        type: 'XUẤT KHO',
+        subType: outType,
+        partner: customer,
+        phone: phone,
+        items: JSON.parse(JSON.stringify(outboundCart)),
+        total: totalAmount,
+        createdBy: currentUser ? currentUser.fullName : ''
+      };
+
+      transactions.unshift(txRecord);
+      saveLocalState();
+      clearOutboundCart();
+      updateVoucherCodes();
+      refreshAll();
+      showToast(`✅ Đã xuất kho phiếu ${code} & trừ tồn kho!`);
+
+      if (shouldPrint) {
+        printVoucher(txRecord);
+      }
+
+      await pushToCloud(txRecord);
+      if (document.getElementById('tgAutoNotify').checked) {
+        sendTelegramMessage(txRecord);
+      }
+    }
+
+    function updateVoucherCodes() {
+      const now = new Date();
+      const dStr = now.getFullYear().toString() + String(now.getMonth() + 1).padStart(2, '0') + String(now.getDate()).padStart(2, '0');
+      const count = transactions.length + 1;
+      document.getElementById('inboundVoucherCode').textContent = `PN-${dStr}-${String(count).padStart(2, '0')}`;
+      document.getElementById('outboundVoucherCode').textContent = `PX-${dStr}-${String(count).padStart(2, '0')}`;
+    }
+
+    // VIETQR PAYMENT FUNCTIONS
+    function getBankConfig() {
+      return {
+        bankCode: localStorage.getItem('qnc_bank_code') || 'ICB',
+        accNo: localStorage.getItem('qnc_bank_accno') || '110002954797',
+        accName: localStorage.getItem('qnc_bank_accname') || 'CONG TY TIN HOC QNC'
+      };
+    }
+
+    function saveBankConfig() {
+      const code = document.getElementById('bankCodeInput').value.trim() || 'ICB';
+      const no = document.getElementById('bankAccNoInput').value.trim() || '110002954797';
+      const name = document.getElementById('bankAccNameInput').value.trim().toUpperCase() || 'CONG TY TIN HOC QNC';
+      localStorage.setItem('qnc_bank_code', code);
+      localStorage.setItem('qnc_bank_accno', no);
+      localStorage.setItem('qnc_bank_accname', name);
+      updateLiveOutboundQr(getCurrentOutboundTotal());
+      showToast('💾 Đã lưu thông tin tài khoản VietQR!');
+    }
+
+    function buildVietQrUrl(amount, addInfo) {
+      const cfg = getBankConfig();
+      const amt = Math.max(0, Math.round(Number(amount || 0)));
+      const info = encodeURIComponent(addInfo || 'THANH TOAN QNC');
+      const name = encodeURIComponent(cfg.accName);
+      return `https://img.vietqr.io/image/${cfg.bankCode}-${cfg.accNo}-compact2.png?amount=${amt}&addInfo=${info}&accountName=${name}`;
+    }
+
+    function getCurrentOutboundTotal() {
+      return outboundCart.reduce((sum, c) => sum + (c.qty * c.price), 0);
+    }
+
+    function updateLiveOutboundQr(totalAmount) {
+      const cfg = getBankConfig();
+      const code = document.getElementById('outboundVoucherCode') ? document.getElementById('outboundVoucherCode').textContent : 'QNC';
+      const addInfo = `TT ${code}`;
+      const imgEl = document.getElementById('outboundLiveQrImg');
+      if (imgEl) {
+        imgEl.src = buildVietQrUrl(totalAmount, addInfo);
+      }
+      const nameEl = document.getElementById('qrAccountNameDisplay');
+      const noEl = document.getElementById('qrAccountNoDisplay');
+      const amtEl = document.getElementById('qrAmountDisplay');
+      if (nameEl) nameEl.textContent = cfg.accName;
+      if (noEl) noEl.textContent = `STK: ${cfg.accNo} • ${cfg.bankCode === 'ICB' ? 'VietinBank' : cfg.bankCode}`;
+      if (amtEl) amtEl.textContent = formatVND(totalAmount);
+    }
+
+    function openQrModal(amount, addInfo) {
+      const cfg = getBankConfig();
+      document.getElementById('modalQrImg').src = buildVietQrUrl(amount, addInfo);
+      document.getElementById('modalQrAccName').textContent = cfg.accName;
+      document.getElementById('modalQrBankInfo').textContent = `${cfg.bankCode === 'ICB' ? 'VietinBank' : cfg.bankCode} • STK: ${cfg.accNo}`;
+      document.getElementById('modalQrAmount').textContent = formatVND(amount);
+      document.getElementById('modalQrContent').textContent = `Nội dung CK: ${addInfo}`;
+      document.getElementById('qrPaymentModal').classList.remove('hidden');
+    }
+
+    function openQrModalFromOutbound() {
+      const total = getCurrentOutboundTotal();
+      const code = document.getElementById('outboundVoucherCode').textContent;
+      openQrModal(total, `TT ${code}`);
+    }
+
+    function openQrByHistoryIndex(idx) {
+      const tx = transactions[idx];
+      if (!tx) return;
+      openQrModal(tx.total, `TT ${tx.id}`);
+    }
+
+    function closeQrModal() {
+      document.getElementById('qrPaymentModal').classList.add('hidden');
+    }
+
+    function renderHistory() {
+      const tbody = document.getElementById('historyTableBody');
+      if (transactions.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="8" class="p-6 text-center text-slate-400">Chưa có giao dịch nhập/xuất nào được ghi nhận</td></tr>';
+        return;
+      }
+      tbody.innerHTML = '';
+      transactions.forEach((tx, idx) => {
+        const isIn = tx.type === 'NHẬP KHO';
+        const badge = isIn
+          ? '<span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-xs font-bold">NHẬP KHO</span>'
+          : '<span class="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 text-xs font-bold">XUẤT KHO</span>';
+        const summaryItems = tx.items.map(i => `${i.TenSP} (x${i.qty})`).join(', ');
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td class="p-3 font-mono font-bold text-xs">${tx.id}</td>
+          <td class="p-3 text-xs text-slate-500">${tx.time}</td>
+          <td class="p-3">${badge}</td>
+          <td class="p-3 text-xs font-medium">${tx.partner} ${tx.phone ? ' - ' + tx.phone : ''}</td>
+          <td class="p-3 text-xs text-slate-600">${tx.createdBy || '—'}</td>
+          <td class="p-3 text-xs text-slate-600 max-w-xs truncate" title="${summaryItems}">${summaryItems}</td>
+          <td class="p-3 text-right font-bold text-xs">${formatVND(tx.total)}</td>
+          <td class="p-3 text-center whitespace-nowrap space-x-1">
+            ${!isIn ? `<button onclick='openQrByHistoryIndex(${idx})' class="px-2 py-1 bg-sky-50 hover:bg-sky-100 text-sky-700 rounded text-xs font-semibold" title="Hiện mã QR thanh toán">📱 QR</button>` : ''}
+            <button onclick='printVoucherByIndex(${idx})' class="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 rounded text-xs font-semibold">🖨️ In</button>
+          </td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    function printVoucherByIndex(idx) {
+      printVoucher(transactions[idx]);
+    }
+
+    function printVoucher(tx) {
+      const printArea = document.getElementById('printArea');
+      const cfg = getBankConfig();
+      const rowsHtml = tx.items.map((item, i) => `
+        <tr>
+          <td style="border:1px solid #000; padding:3px 4px; text-align:center;">${i + 1}</td>
+          <td style="border:1px solid #000; padding:3px 4px;">${item.TenSP} ${item.serial ? '<br/><i style="font-size:9.5pt;">(SN/BH: ' + item.serial + ')</i>' : ''}</td>
+          <td style="border:1px solid #000; padding:3px 4px; text-align:center;">${item.DonVi}</td>
+          <td style="border:1px solid #000; padding:3px 4px; text-align:center;">${item.qty}</td>
+          <td style="border:1px solid #000; padding:3px 4px; text-align:right;">${Number(item.price || item.costPrice || 0).toLocaleString('vi-VN')}</td>
+          <td style="border:1px solid #000; padding:3px 4px; text-align:right;">${Number((item.price || item.costPrice || 0) * item.qty).toLocaleString('vi-VN')}</td>
+        </tr>
+      `).join('');
+
+      printArea.innerHTML = `
+        <div style="width:100%; font-family: 'Times New Roman', Times, serif; font-size: 11pt; line-height: 1.3; color: #000;">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; border-bottom: 1.5px solid #000; padding-bottom: 5px; margin-bottom: 8px;">
+            <div style="width:62%;">
+              <div style="font-weight:bold; font-size:11.5pt; color:#0b4f9f;">CÔNG TY TNHH MTV CÔNG NGHỆ QNC</div>
+              <div style="font-size:9.5pt;">ĐC: Phường Nghĩa Lộ, tỉnh Quảng Ngãi</div>
+              <div style="font-size:9.5pt;">Tel/Zalo: 0904455609</div>
+              <div style="font-size:9.5pt;">STK: ${cfg.accNo} - VietinBank CN Quảng Ngãi</div>
+            </div>
+            <div style="width:38%; text-align:right; font-size:9.5pt;">
+              <div style="font-weight:bold;">Số: ${tx.id}</div>
+              <div>Ngày: ${tx.time}</div>
+              ${tx.createdBy ? `<div>Lập: ${tx.createdBy}</div>` : ''}
+            </div>
+          </div>
+
+          <h2 style="text-align:center; font-weight:bold; font-size:13pt; margin: 6px 0 8px 0; text-transform:uppercase;">
+            ${tx.type === 'NHẬP KHO' ? 'PHIẾU NHẬP KHO LINH KIỆN' : 'PHIẾU XUẤT KHO KIÊM BẢO HÀNH'}
+          </h2>
+
+          <div style="margin-bottom: 8px; font-size:10.5pt;">
+            <div><b>Khách hàng / Đơn vị nhận:</b> ${tx.partner}</div>
+            ${tx.phone ? `<div><b>Điện thoại / Địa chỉ:</b> ${tx.phone}</div>` : ''}
+            ${tx.subType ? `<div><b>Hình thức:</b> ${tx.subType}</div>` : ''}
+          </div>
+
+          <table style="width:100%; border-collapse:collapse; margin-bottom:10px; font-size:10pt;">
+            <thead>
+              <tr style="background:#f2f2f2;">
+                <th style="border:1px solid #000; padding:4px 3px; width:26px;">STT</th>
+                <th style="border:1px solid #000; padding:4px 4px;">Tên linh kiện / Thiết bị</th>
+                <th style="border:1px solid #000; padding:4px 3px; width:38px;">ĐVT</th>
+                <th style="border:1px solid #000; padding:4px 3px; width:30px;">SL</th>
+                <th style="border:1px solid #000; padding:4px 4px; width:72px;">Đơn giá</th>
+                <th style="border:1px solid #000; padding:4px 4px; width:80px;">Thành tiền</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rowsHtml}
+              <tr>
+                <td colspan="5" style="border:1px solid #000; padding:4px; text-align:right; font-weight:bold;">TỔNG CỘNG:</td>
+                <td style="border:1px solid #000; padding:4px; text-align:right; font-weight:bold;">${Number(tx.total).toLocaleString('vi-VN')} đ</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-top:10px; font-size:10pt;">
+            ${tx.type === 'XUẤT KHO' && Number(tx.total) > 0 ? `
+            <div style="width:34%; text-align:center; border:1px dashed #666; padding:4px; border-radius:4px;">
+              <img src="${buildVietQrUrl(tx.total, 'TT ' + tx.id)}" style="width:92px; height:92px; margin:0 auto; display:block;" />
+              <div style="font-size:8.5pt; font-weight:bold; margin-top:2px;">Quét QR thanh toán</div>
+              <div style="font-size:8pt;">STK: ${cfg.accNo}</div>
+            </div>` : '<div style="width:10%;"></div>'}
+            <div style="width:32%; text-align:center;">
+              <b>Người nhận hàng</b><br/>
+              <i style="font-size:9pt;">(Ký, ghi rõ họ tên)</i>
+            </div>
+            <div style="width:32%; text-align:center;">
+              <b>Đại diện Công ty QNC</b><br/>
+              <i style="font-size:9pt;">(Ký, đóng dấu)</i>
+            </div>
+          </div>
+        </div>
+      `;
+      printArea.classList.remove('hidden');
+      setTimeout(() => {
+        window.print();
+        printArea.classList.add('hidden');
+      }, 250);
+    }
+
+    function buildBotWorkbook() {
+      const rows = inventory.map(item => ({
+        MaSP: String(item.MaSP || '').trim().toUpperCase(),
+        TenSP: String(item.TenSP || '').trim(),
+        TonKho: Number(item.TonKho || 0),
+        GiaBan: Number(item.GiaBan || 0),
+        DonVi: String(item.DonVi || 'Cái').trim(),
+        GhiChu: item.GhiChu ? String(item.GhiChu).trim() : ''
+      }));
+
+      const ws = XLSX.utils.json_to_sheet(rows, {
+        header: ['MaSP', 'TenSP', 'TonKho', 'GiaBan', 'DonVi', 'GhiChu']
+      });
+
+      ws['!cols'] = [
+        { wch: 16 },
+        { wch: 62 },
+        { wch: 10 },
+        { wch: 14 },
+        { wch: 10 },
+        { wch: 32 }
+      ];
+
+      for (let r = 2; r <= rows.length + 1; r++) {
+        const cellRef = 'D' + r;
+        if (ws[cellRef]) {
+          ws[cellRef].z = '#,##0';
+        }
+      }
+
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
+      return wb;
+    }
+
+    function exportBotExcel() {
+      const wb = buildBotWorkbook();
+      XLSX.writeFile(wb, 'kho_hang.xlsx');
+      showToast('⬇️ Đã xuất file kho_hang.xlsx chuẩn!');
+    }
+
+    function exportFullReportExcel() {
+      const wb = buildBotWorkbook();
+      const txRows = transactions.map(t => ({
+        MaPhieu: t.id,
+        ThoiGian: t.time,
+        LoaiGiaoDich: t.type,
+        DoiTac: t.partner,
+        NguoiLap: t.createdBy || '',
+        ChiTiet: t.items.map(i => `${i.MaSP} - ${i.TenSP} (x${i.qty})`).join('; '),
+        TongTien: t.total
+      }));
+      const wsTx = XLSX.utils.json_to_sheet(txRows);
+      XLSX.utils.book_append_sheet(wb, wsTx, 'LichSuNhapXuat');
+      XLSX.writeFile(wb, 'BaoCao_Kho_QNC.xlsx');
+      showToast('📊 Đã xuất báo cáo tổng hợp Excel!');
+    }
+
+    function handleImportExcel(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async function(e) {
+        const data = new Uint8Array(e.target.result);
+        const workbook = XLSX.read(data, { type: 'array' });
+        const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+        const jsonData = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
+
+        if (jsonData.length === 0) {
+          alert('File Excel trống!');
+          return;
+        }
+
+        const parsed = [];
+        jsonData.forEach(row => {
+          const ma = String(row.MaSP || row['Mã SP'] || '').trim().toUpperCase();
+          const ten = String(row.TenSP || row['Tên SP'] || '').trim();
+          if (!ma && !ten) return;
+          let gc = String(row.GhiChu || row['Ghi chú'] || '').trim();
+          if (gc === '0') gc = '';
+          parsed.push({
+            MaSP: ma,
+            TenSP: ten,
+            TonKho: parseInt(row.TonKho || row['Tồn kho'] || 0) || 0,
+            GiaBan: parseInt(row.GiaBan || row['Giá bán'] || 0) || 0,
+            DonVi: String(row.DonVi || row['Đơn vị'] || 'Cái').trim() || 'Cái',
+            GhiChu: gc
+          });
+        });
+
+        if (parsed.length > 0) {
+          inventory = parsed;
+          saveLocalState();
+          refreshAll();
+          showToast(`📂 Đã nạp ${parsed.length} mặt hàng & đang đồng bộ Cloud...`);
+          await pushToCloud(null);
+        } else {
+          alert('Không tìm thấy cột MaSP / TenSP hợp lệ trong file Excel.');
+        }
+        event.target.value = '';
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    function saveTelegramConfig() {
+      localStorage.setItem('qnc_tg_token', document.getElementById('tgBotToken').value.trim());
+      localStorage.setItem('qnc_tg_chatid', document.getElementById('tgChatId').value.trim());
+      localStorage.setItem('qnc_tg_autonotify', document.getElementById('tgAutoNotify').checked ? 'true' : 'false');
+      showToast('💾 Đã lưu cấu hình Telegram');
+    }
+
+    async function sendTelegramMessage(txRecord) {
+      const token = (localStorage.getItem('qnc_tg_token') || '').trim();
+      const chatId = (localStorage.getItem('qnc_tg_chatid') || '').trim();
+      if (!token || !chatId) return;
+
+      const lines = txRecord.items.map(i => `• [${i.MaSP}] ${i.TenSP}: <b>${i.qty} ${i.DonVi}</b>`).join('\n');
+      const icon = txRecord.type === 'NHẬP KHO' ? '📥' : '📤';
+      const text = `${icon} <b>${txRecord.type} (${txRecord.id})</b>\n👤 Đối tác: ${txRecord.partner}\n🧑‍💻 Người lập: ${txRecord.createdBy || 'QNC'}\n${lines}\n💰 Tổng: <b>${formatVND(txRecord.total)}</b>`;
+
+      try {
+        await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chat_id: chatId, text: text, parse_mode: 'HTML' })
+        });
+      } catch (e) {}
+    }
+
+    async function sendExcelToTelegram() {
+      const token = document.getElementById('tgBotToken').value.trim();
+      const chatId = document.getElementById('tgChatId').value.trim();
+      if (!token || !chatId) {
+        alert('Vui lòng nhập Bot Token và Chat ID trước khi gửi!');
+        return;
+      }
+      saveTelegramConfig();
+      const wb = buildBotWorkbook();
+      const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+      const blob = new Blob([wbout], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+
+      const formData = new FormData();
+      formData.append('chat_id', chatId);
+      formData.append('document', blob, 'kho_hang.xlsx');
+      formData.append('caption', `📦 File kho_hang.xlsx đồng bộ từ QNC Warehouse (${new Date().toLocaleString('vi-VN')})`);
+
+      try {
+        showToast('⏳ Đang gửi file kho_hang.xlsx lên Telegram...');
+        const res = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, {
+          method: 'POST',
+          body: formData
+        });
+        const result = await res.json();
+        if (result.ok) {
+          showToast('✅ Đã gửi file kho_hang.xlsx lên Telegram thành công!');
+        } else {
+          alert('Lỗi Telegram API: ' + result.description);
+        }
+      } catch (err) {
+        alert('Không thể kết nối tới Telegram API: ' + err.message);
+      }
+    }
+
+    function copyCodeBlock(elId) {
+      const code = document.getElementById(elId).innerText;
+      navigator.clipboard.writeText(code);
+      showToast('📋 Đã copy đoạn mã vào bộ nhớ tạm!');
+    }
+
+    window.addEventListener('DOMContentLoaded', initApp);
+  </script>
+</body>
+</html>
