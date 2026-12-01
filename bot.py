@@ -626,17 +626,14 @@ def create_quote(message):
 
 # --- CẬP NHẬT FILE EXCEL KHO ---
 @bot.message_handler(content_types=['document'])
-def handle_excel_upload(message):
-    if message.document.file_name == INVENTORY_FILE:
-        try:
-            file_info = bot.get_file(message.document.file_id)
-            downloaded_file = bot.download_file(file_info.file_path)
-            with open(INVENTORY_FILE, 'wb') as new_file:
-                new_file.write(downloaded_file)
-            bot.reply_to(message, f"✅ Đã cập nhật dữ liệu kho hàng mới từ file <b>{INVENTORY_FILE}</b> thành công!")
-        except Exception as e:
-            bot.reply_to(message, f"❌ Lỗi khi lưu file kho: {e}")
-
+def auto_sync_kho_from_app(message):
+    if message.document.file_name == 'kho_hang.xlsx':
+        file_info = bot.get_file(message.document.file_id)
+        downloaded = bot.download_file(file_info.file_path)
+        for target in ['kho_hang.xlsx', 'danh sách.xlsx']:
+            with open(target, 'wb') as f:
+                f.write(downloaded)
+        bot.reply_to(message, "🔄 Kho QNC đã tự động đồng bộ dữ liệu mới nhất!")
 # ================= XỬ LÝ NÚT BẤM (KHO + CÔNG VIỆC + BẢO HÀNH) =================
 @bot.callback_query_handler(func=lambda call: True)
 def handle_callbacks(call):
