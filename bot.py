@@ -14,9 +14,9 @@ from apscheduler.schedulers.background import BackgroundScheduler
 # ==============================================================================
 # 1. CẤU HÌNH HỆ THỐNG QNC (ĐIỀN THÔNG TIN CỦA BẠN VÀO ĐÂY HOẶC BIẾN MÔI TRƯỜNG RENDER)
 # ==============================================================================
-BOT_TOKEN = os.environ.get("BOT_TOKEN", "DAN_BOT_TOKEN_CUA_BAN_VAO_DAY")
-GAS_URL = os.environ.get("GAS_URL", "DAN_LINK_GOOGLE_APPS_SCRIPT_WEB_APP_VAO_DAY")
-GROUP_CHAT_ID = os.environ.get("GROUP_CHAT_ID", "")  # VD: "-100123456789" (để gửi nhắc giờ làm việc)
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "9016484143:AAGNjZRss_6V4yK1J6ah4Q99Fsya4X5Qe1U")
+GAS_URL = os.environ.get("GAS_URL", "https://script.google.com/macros/s/AKfycbwkZNPSiOJsEGjhcRR2i7P2e5u0CzXSrk7-9U9zXaKEsU7ajVgF8a2EmtoMkf66BVex/exec")
+GROUP_CHAT_ID = os.environ.get("GROUP_CHAT_ID", "")  # VD: "-1001929860295" (để gửi nhắc giờ làm việc)
 
 TZ = pytz.timezone("Asia/Ho_Chi_Minh")
 DB_FILE = "qnc_bot.db"
