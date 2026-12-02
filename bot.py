@@ -70,8 +70,8 @@
   <div id="loginOverlay" class="fixed inset-0 bg-slate-950/95 backdrop-blur-sm z-50 flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl max-w-md w-full p-6 sm:p-8 shadow-2xl space-y-5 border border-slate-200">
       <div class="text-center space-y-2">
-        <div class="w-14 h-14 mx-auto rounded-2xl bg-[#5B322C] text-[#FDC221] flex items-center justify-center font-extrabold text-lg leading-none shadow-lg shrink-0 border border-[#FDC221]/30">
-          QNC
+        <div class="w-100 h-14 mx-auto rounded-2xl bg-[#5B322C] text-[#FDC221] flex items-center justify-center font-extrabold text-lg leading-none shadow-lg shrink-0 border border-[#FDC221]/30">
+          QUẢNG NGÃI COMPUTER
         </div>
         <h2 class="text-xl font-bold text-slate-900">ĐĂNG NHẬP KHO QNC</h2>
         <p class="text-xs text-slate-500">Công ty TNHH MTV Công Nghệ QNC • Phường Nghĩa Lộ, Quảng Ngãi</p>
