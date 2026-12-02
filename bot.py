@@ -348,17 +348,19 @@ def send_help(message):
         "1️⃣ <b>Giao việc & Nghiệm thu:</b>\n"
         "• Giao việc: <code>/giaoviec @username / Nội dung / Khách hàng</code>\n"
         "• Hoàn thành: Bấm nút <b>🎉 Hoàn thành</b> -> gửi <b>Ảnh + Vị trí GPS</b> kèm <code>#mã_việc</code>\n"
-        "• Việc chưa xong: <code>/danhsach</code>\n\n"
+        "• Xem việc chưa xong: <code>/viec</code> hoặc <code>/danhsach</code>\n\n"
         "2️⃣ <b>Quản lý Bảo hành / Sửa chữa:</b>\n"
         "• Tạo phiếu: <code>/baohanh Tên-SĐT khách / Tên máy (SN) / Lỗi</code>\n"
-        "• Tra cứu BH: <code>/checkbh</code> hoặc <code>/checkbh 0905</code>\n\n"
+        "• Tra cứu BH: <code>/checkbh</code> hoặc <code>/checkbh 0905</code>\n"
+        "• Trả khách BH: <code>/trabh</code> hoặc <code>/trabh mã_số</code>\n\n"
         "3️⃣ <b>Kho hàng & Báo giá (Đồng bộ Google Sheets):</b>\n"
-        "• Chọn mã kho: <code>/kho</code> hoặc <code>/kho camera</code>\n"
-        "• Báo giá: <code>/baogia Tên khách / MãSP1:SL, MãSP2:SL</code>"
+        "• Tra cứu kho: <code>/kho</code> hoặc <code>/kho camera</code>\n"
+        "• Đồng bộ kho ngay: <code>/dongbokho</code>\n"
+        "• Tạo báo giá: <code>/baogia Tên khách / MãSP1:SL, MãSP2:SL</code>"
     )
     bot.reply_to(message, help_text)
 
-# --- 1. LỆNH GIAO VIỆC ---
+# --- 1. LỆNH GIAO VIỆC & DANH SÁCH VIỆC ---
 @bot.message_handler(commands=['giaoviec'])
 def assign_task(message):
     try:
@@ -393,7 +395,7 @@ def assign_task(message):
     except Exception as e:
         bot.reply_to(message, f"Có lỗi xảy ra: {e}")
 
-@bot.message_handler(commands=['danhsach'])
+@bot.message_handler(commands=['danhsach', 'viec'])
 def list_pending_tasks(message):
     c = db.cursor()
     c.execute("SELECT id, assignee, content, status, contacted, created_at FROM tasks WHERE status != 'Hoàn thành'")
@@ -403,11 +405,13 @@ def list_pending_tasks(message):
         bot.reply_to(message, "🎉 Tuyệt vời! Hiện tại không còn công việc nào tồn đọng.")
         return
         
+    today_str = datetime.now(TIMEZONE).strftime("%d/%m/%Y")
     msg = "📊 <b>DANH SÁCH CÔNG VIỆC CHƯA HOÀN THÀNH:</b>\n\n"
     for r in rows:
         t_id, assignee, content, status, contacted, created_at = r
         lh = "Đã LH" if contacted == 1 else "Chưa LH"
-        msg += f"• <b>#{t_id}</b> ({assignee}): {content} — <i>[{status} | {lh} | Giao: {created_at}]</i>\n"
+        old_tag = " 🚨 <b>[TỒN HÔM TRƯỚC]</b>" if today_str not in str(created_at) else ""
+        msg += f"• <b>#{t_id}</b> ({assignee}): {content}{old_tag}\n   └ <i>[{status} | {lh} | Giao: {created_at}]</i>\n"
         
     bot.reply_to(message, msg)
 
@@ -436,7 +440,7 @@ def handle_completion_location(message):
     sender = f"@{message.from_user.username}" if message.from_user.username else message.from_user.first_name
     check_and_finalize_task(message.chat.id, task_id, sender)
 
-# --- 2. LỆNH BẢO HÀNH (/baohanh & /checkbh) ---
+# --- 2. LỆNH BẢO HÀNH (/baohanh, /checkbh, /trabh) ---
 @bot.message_handler(commands=['baohanh'])
 def create_warranty(message):
     try:
@@ -505,7 +509,91 @@ def check_warranty(message):
             msg += f"• <b>#BH-{r[0]}</b> | {r[1]} | <b>{r[2]}</b>\n   └ Lỗi: {r[3]} — <b>[{r[4]}]</b> ({r[5]})\n"
         bot.reply_to(message, msg)
 
-# --- 3. LỆNH CHECK TỒN KHO NỘI BỘ (/kho -> Đồng bộ Google Sheets) ---
+@bot.message_handler(commands=['trabh'])
+def return_warranty_cmd(message):
+    raw = message.text.replace('/trabh', '', 1).strip().upper().replace('#', '').replace('BH-', '')
+    c = db.cursor()
+
+    if not raw:
+        c.execute("SELECT id, customer_info, device_info, updated_at FROM warranties WHERE status='Đã sửa xong'")
+        rows = c.fetchall()
+        if not rows:
+            c.execute("SELECT id, customer_info, device_info, status FROM warranties WHERE status != 'Đã trả khách'")
+            all_open = c.fetchall()
+            if not all_open:
+                bot.reply_to(message, "🎉 Hiện không có phiếu bảo hành nào chưa trả khách.")
+                return
+            msg = "📋 <b>CÁC PHIẾU BẢO HÀNH CHƯA TRẢ KHÁCH:</b>\n\n"
+            for r in all_open:
+                msg += f"• <b>#BH-{r[0]}</b> | {r[1]} | {r[2]} — <i>[{r[3]}]</i>\n"
+            msg += "\n👉 <i>Gõ <code>/trabh mã_số</code> (VD: <code>/trabh 1</code>) để xác nhận đã trả khách.</i>"
+            bot.reply_to(message, msg)
+            return
+
+        msg = "✅ <b>DANH SÁCH MÁY ĐÃ SỬA XONG CHỜ TRẢ KHÁCH:</b>\n\n"
+        for r in rows:
+            msg += f"• <b>#BH-{r[0]}</b> | {r[1]} | {r[2]} (Xong lúc: {r[3]})\n"
+        msg += "\n👉 <i>Gõ <code>/trabh mã_số</code> (VD: <code>/trabh 1</code>) để xác nhận đã bàn giao cho khách.</i>"
+        bot.reply_to(message, msg)
+        return
+
+    if not raw.isdigit():
+        bot.reply_to(message, "⚠️ Mã phiếu bảo hành không hợp lệ! Ví dụ đúng: <code>/trabh 1</code>")
+        return
+
+    bh_id = int(raw)
+    c.execute("SELECT customer_info, device_info, status, message_id FROM warranties WHERE id=?", (bh_id,))
+    row = c.fetchone()
+    if not row:
+        bot.reply_to(message, f"❌ Không tìm thấy phiếu bảo hành <b>#BH-{bh_id}</b>!")
+        return
+
+    customer_info, device_info, status, msg_id = row
+    if status == "Đã trả khách":
+        bot.reply_to(message, f"ℹ️ Phiếu <b>#BH-{bh_id}</b> đã được xác nhận trả khách trước đó rồi.")
+        return
+
+    now_str = datetime.now(TIMEZONE).strftime("%H:%M %d/%m/%Y")
+    sender = f"@{message.from_user.username}" if message.from_user.username else message.from_user.first_name
+    c.execute("UPDATE warranties SET status='Đã trả khách', updated_at=? WHERE id=?", (now_str, bh_id))
+    db.commit()
+
+    if msg_id:
+        try:
+            bot.edit_message_text(
+                chat_id=message.chat.id,
+                message_id=msg_id,
+                text=build_warranty_text(bh_id),
+                reply_markup=None
+            )
+        except Exception:
+            pass
+
+    bot.reply_to(
+        message,
+        f"🤝 <b>ĐÃ TRẢ KHÁCH THÀNH CÔNG!</b>\n"
+        f"Phiếu <b>#BH-{bh_id}</b> ({device_info} - Khách: <b>{customer_info}</b>) đã được <b>{sender}</b> bàn giao lúc {now_str}."
+    )
+
+# --- 3. LỆNH KHO HÀNG & ĐỒNG BỘ GOOGLE SHEETS (/kho, /dongbokho) ---
+@bot.message_handler(commands=['dongbokho'])
+def force_sync_kho_cmd(message):
+    wait_msg = bot.reply_to(message, "🔄 Đang đồng bộ dữ liệu kho từ Google Sheets...")
+    ok = sync_inventory_from_sheets()
+    if ok:
+        df = load_inventory_df(force_sync=False)
+        bot.edit_message_text(
+            chat_id=message.chat.id,
+            message_id=wait_msg.message_id,
+            text=f"✅ <b>ĐỒNG BỘ KHO THÀNH CÔNG!</b>\nĐã cập nhật <b>{len(df)}</b> mã sản phẩm mới nhất từ Google Sheets QNC."
+        )
+    else:
+        bot.edit_message_text(
+            chat_id=message.chat.id,
+            message_id=wait_msg.message_id,
+            text="⚠️ Không kết nối được Google Sheets lúc này. Bot đang dùng dữ liệu kho dự phòng gần nhất."
+        )
+
 @bot.message_handler(commands=['kho'])
 def check_inventory(message):
     raw = message.text.split(' ', 1)
@@ -881,7 +969,7 @@ def end_of_day_report():
     bot.send_message(
         GROUP_CHAT_ID,
         f"🌇 <b>ĐÃ HẾT GIỜ LÀM VIỆC BUỔI CHIỀU (17:00)!</b>\n"
-        f"• Việc tồn đọng: <b>{pending_tasks}</b> (gõ <code>/danhsach</code> để xem)\n"
+        f"• Việc tồn đọng: <b>{pending_tasks}</b> (gõ <code>/viec</code> hoặc <code>/danhsach</code> để xem)\n"
         f"• Máy bảo hành chưa trả: <b>{pending_bh}</b> (gõ <code>/checkbh</code> để xem)\n"
         f"Anh em kiểm tra và bàn giao lại trước khi nghỉ nhé!"
     )
@@ -903,5 +991,5 @@ def keep_alive():
 
 threading.Thread(target=keep_alive, daemon=True).start()
 
-print("Bot điều hành công ty QNC (Sync Google Sheets + Nghiệm thu Ảnh/GPS + Nhắc việc tồn) đang chạy...")
+print("Bot điều hành công ty QNC (Sync Google Sheets + Nghiệm thu Ảnh/GPS + /dongbokho /viec /trabh) đang chạy...")
 bot.infinity_polling()
