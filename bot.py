@@ -18,9 +18,15 @@ BOT_TOKEN = "9016484143:AAGNjZRss_6V4yK1J6ah4Q99Fsya4X5Qe1U"
 GROUP_CHAT_ID = -1001929860295
 GAS_URL = "https://script.google.com/macros/s/AKfycbwkZNPSiOJsEGjhcRR2i7P2e5u0CzXSrk7-9U9zXaKEsU7ajVgF8a2EmtoMkf66BVex/exec"
 
-# Cấu hình Gemini Pro (Lấy key tại aistudio.google.com rồi gắn biến GEMINI_API_KEY trên Render)
+# Cấu hình Gemini API kèm danh sách model dự phòng tự động chuyển khi quá tải
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-pro").strip()
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip()
+FALLBACK_MODELS = [
+    GEMINI_MODEL,
+    "gemini-3.8-flash",
+    "gemini-3.8-flash-lite",
+    "gemini-2.5-flash"
+]
 
 TIMEZONE = pytz.timezone('Asia/Ho_Chi_Minh')
 INVENTORY_FILE = 'kho_hang.xlsx'
@@ -229,7 +235,7 @@ def cleanup_temp_msgs(chat_id, task_id):
         c.execute("UPDATE tasks SET temp_msg_ids='' WHERE id=?", (task_id,))
         db.commit()
 
-# ================= TRỢ LÝ KỸ THUẬT GEMINI PRO (/hoi) =================
+# ================= TRỢ LÝ KỸ THUẬT GEMINI CÓ TỰ ĐỘNG DỰ PHÒNG (/hoi) =================
 def format_gemini_reply(raw_text):
     """Chuyển markdown cơ bản sang HTML an toàn cho Telegram."""
     safe = (
@@ -241,7 +247,17 @@ def format_gemini_reply(raw_text):
     safe = re.sub(r'`([^`]+)`', r'<code>\1</code>', safe)
     return safe
 
-def ask_gemini_pro(prompt_text, image_bytes=None, mime_type="image/jpeg"):
+def get_ordered_models():
+    seen = set()
+    ordered = []
+    for m in FALLBACK_MODELS:
+        m_clean = (m or "").strip()
+        if m_clean and m_clean not in seen:
+            seen.add(m_clean)
+            ordered.append(m_clean)
+    return ordered
+
+def ask_gemini_with_fallback(prompt_text, image_bytes=None, mime_type="image/jpeg"):
     if not GEMINI_API_KEY:
         return (
             "⚠️ <b>Chưa cấu hình GEMINI_API_KEY trên Render!</b>\n"
@@ -263,7 +279,6 @@ def ask_gemini_pro(prompt_text, image_bytes=None, mime_type="image/jpeg"):
             }
         })
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
     payload = {
         "contents": [{"parts": parts}],
         "generationConfig": {
@@ -272,30 +287,58 @@ def ask_gemini_pro(prompt_text, image_bytes=None, mime_type="image/jpeg"):
         }
     }
 
-    try:
-        res = requests.post(url, json=payload, timeout=45)
-        data = res.json()
-        if res.status_code != 200:
-            err_msg = data.get("error", {}).get("message", f"HTTP {res.status_code}")
-            return f"❌ Lỗi từ Gemini API ({GEMINI_MODEL}): <code>{err_msg}</code>"
+    models_to_try = get_ordered_models()
+    last_error = "Không rõ nguyên nhân"
 
-        candidates = data.get("candidates", [])
-        if not candidates:
-            return "⚠️ Gemini không trả về nội dung cho câu hỏi này."
+    for idx, model_name in enumerate(models_to_try):
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={GEMINI_API_KEY}"
+        # Model đầu tiên chờ tối đa 16s; nếu quá tải/chậm sẽ nhảy ngay sang model dự phòng nhanh hơn
+        timeout_sec = 16 if idx == 0 else 25
+        try:
+            res = requests.post(url, json=payload, timeout=timeout_sec)
+            data = res.json()
 
-        answer_parts = candidates[0].get("content", {}).get("parts", [])
-        full_answer = "".join(p.get("text", "") for p in answer_parts).strip()
-        if not full_answer:
-            return "⚠️ Không nhận được nội dung phản hồi."
+            if res.status_code != 200:
+                err_msg = data.get("error", {}).get("message", f"HTTP {res.status_code}")
+                last_error = f"{model_name}: {err_msg}"
+                # Nếu quá tải (503/429), hết hỗ trợ (404/400) -> tự động thử model tiếp theo
+                if res.status_code in (400, 404, 429, 500, 503):
+                    print(f"[Gemini Fallback] {model_name} lỗi ({res.status_code}), chuyển sang model dự phòng...")
+                    continue
+                return f"❌ Lỗi từ Gemini API ({model_name}): <code>{err_msg}</code>"
 
-        formatted = format_gemini_reply(full_answer)
-        if len(formatted) > 3800:
-            formatted = formatted[:3800] + "\n\n<i>...(Đã rút gọn do quá dài)</i>"
-        return f"🤖 <b>TRỢ LÝ KỸ THUẬT GEMINI PRO:</b>\n━━━━━━━━━━━━━━━━━━━━\n{formatted}"
-    except requests.exceptions.Timeout:
-        return "⏳ Gemini Pro phản hồi quá lâu (Timeout). Anh em thử hỏi lại ngắn gọn hơn nhé!"
-    except Exception as e:
-        return f"❌ Lỗi kết nối Gemini API: <code>{e}</code>"
+            candidates = data.get("candidates", [])
+            if not candidates:
+                last_error = f"{model_name}: Không có phản hồi"
+                continue
+
+            answer_parts = candidates[0].get("content", {}).get("parts", [])
+            full_answer = "".join(p.get("text", "") for p in answer_parts).strip()
+            if not full_answer:
+                last_error = f"{model_name}: Nội dung rỗng"
+                continue
+
+            formatted = format_gemini_reply(full_answer)
+            if len(formatted) > 3800:
+                formatted = formatted[:3800] + "\n\n<i>...(Đã rút gọn do quá dài)</i>"
+
+            return (
+                f"🤖 <b>TRỢ LÝ KỸ THUẬT QNC</b> <i>({model_name})</i>\n"
+                f"━━━━━━━━━━━━━━━━━━━━\n{formatted}"
+            )
+        except requests.exceptions.Timeout:
+            last_error = f"{model_name}: Timeout"
+            print(f"[Gemini Fallback] {model_name} phản hồi quá {timeout_sec}s, chuyển sang model dự phòng...")
+            continue
+        except Exception as e:
+            last_error = f"{model_name}: {e}"
+            continue
+
+    return (
+        f"⚠️ <b>Hệ thống AI của Google đang quá tải tạm thời.</b>\n"
+        f"Chi tiết cuối: <code>{last_error}</code>\n"
+        f"<i>Anh em thử gõ lại lệnh /hoi sau 10 giây nhé!</i>"
+    )
 
 def download_telegram_photo_bytes(photo_list):
     best_photo = photo_list[-1]
@@ -547,7 +590,7 @@ def get_chat_id(message):
 def send_help(message):
     help_text = (
         "🤖 <b>TRỢ LÝ ĐIỀU HÀNH CÔNG TY QNC</b>\n\n"
-        "1️⃣ <b>Trợ lý kỹ thuật Gemini Pro:</b>\n"
+        "1️⃣ <b>Trợ lý kỹ thuật AI (Tự động dự phòng chống nghẽn):</b>\n"
         "• Hỏi xử lý lỗi: <code>/hoi Máy in Canon 2900 kẹt giấy ảo kiểm tra gì?</code>\n"
         "• Hỏi kèm ảnh lỗi: Gửi ảnh màn hình lỗi / bo mạch kèm chú thích <code>/hoi lỗi gì đây?</code> (hoặc Reply ảnh gõ <code>/hoi</code>)\n\n"
         "2️⃣ <b>Giao việc & Nghiệm thu:</b>\n"
@@ -561,14 +604,13 @@ def send_help(message):
     )
     bot.reply_to(message, help_text)
 
-# --- 0. LỆNH HỎI TRỢ LÝ KỸ THUẬT GEMINI PRO (/hoi) ---
+# --- 0. LỆNH HỎI TRỢ LÝ KỸ THUẬT AI (/hoi) ---
 @bot.message_handler(commands=['hoi'])
 def ask_ai_command(message):
     prompt = message.text.replace('/hoi', '', 1).strip()
     img_bytes = None
     mime_type = "image/jpeg"
 
-    # Nếu kỹ thuật reply vào 1 tin nhắn có ảnh hoặc chữ rồi gõ /hoi
     if message.reply_to_message:
         if message.reply_to_message.photo:
             try:
@@ -582,7 +624,7 @@ def ask_ai_command(message):
     if not prompt and not img_bytes:
         bot.reply_to(
             message,
-            "💡 <b>Cách dùng trợ lý kỹ thuật Gemini Pro:</b>\n"
+            "💡 <b>Cách dùng trợ lý kỹ thuật AI:</b>\n"
             "• Gõ câu hỏi: <code>/hoi Cách reset mực máy in Brother HL-L2321D</code>\n"
             "• Gửi ảnh chụp lỗi kèm chú thích: <code>/hoi Lỗi màn hình xanh này xử lý sao?</code>"
         )
@@ -591,8 +633,8 @@ def ask_ai_command(message):
     if not prompt and img_bytes:
         prompt = "Hãy đọc kỹ hình ảnh lỗi kỹ thuật này, chẩn đoán nguyên nhân và hướng dẫn các bước khắc phục chi tiết."
 
-    wait_msg = bot.reply_to(message, "🧠 <i>Gemini Pro đang phân tích lỗi kỹ thuật...</i>")
-    answer_html = ask_gemini_pro(prompt, image_bytes=img_bytes, mime_type=mime_type)
+    wait_msg = bot.reply_to(message, "🧠 <i>Đang phân tích lỗi kỹ thuật...</i>")
+    answer_html = ask_gemini_with_fallback(prompt, image_bytes=img_bytes, mime_type=mime_type)
     try:
         bot.edit_message_text(
             chat_id=message.chat.id,
@@ -756,18 +798,17 @@ def list_pending_tasks(message):
         
     bot.reply_to(message, msg)
 
-# --- NHẬN ẢNH: HỎI GEMINI (/hoi) HOẶC NGHIỆM THU CÔNG VIỆC ---
+# --- NHẬN ẢNH: HỎI AI (/hoi) HOẶC NGHIỆM THU CÔNG VIỆC ---
 @bot.message_handler(content_types=['photo'])
 def handle_photo_message(message):
     caption = (message.caption or "").strip()
 
-    # 1. Nếu gửi ảnh kèm chú thích bắt đầu bằng /hoi -> Gửi cho Gemini Pro phân tích lỗi
     if caption.lower().startswith('/hoi'):
         prompt = caption[4:].strip() or "Hãy chẩn đoán lỗi kỹ thuật trong hình ảnh này và hướng dẫn cách xử lý chi tiết."
-        wait_msg = bot.reply_to(message, "🧠 <i>Gemini Pro đang xem ảnh và phân tích lỗi...</i>")
+        wait_msg = bot.reply_to(message, "🧠 <i>Đang xem ảnh và phân tích lỗi...</i>")
         try:
             img_bytes, mime_type = download_telegram_photo_bytes(message.photo)
-            answer_html = ask_gemini_pro(prompt, image_bytes=img_bytes, mime_type=mime_type)
+            answer_html = ask_gemini_with_fallback(prompt, image_bytes=img_bytes, mime_type=mime_type)
             bot.edit_message_text(
                 chat_id=message.chat.id,
                 message_id=wait_msg.message_id,
@@ -781,7 +822,6 @@ def handle_photo_message(message):
             )
         return
 
-    # 2. Ngược lại kiểm tra xem có phải ảnh nghiệm thu công việc không
     task_id = resolve_task_for_evidence(message)
     if not task_id:
         return
@@ -1502,5 +1542,5 @@ def keep_alive():
 
 threading.Thread(target=keep_alive, daemon=True).start()
 
-print("Bot điều hành công ty QNC (Gemini Pro + Nhắc 1 tiếng/lần + Tự xóa tin nhắc cũ + Chặn bấm đúp) đang chạy...")
+print("Bot điều hành công ty QNC (AI Fallback chống nghẽn + Nhắc 1 tiếng/lần + Tự xóa tin nhắc cũ) đang chạy...")
 bot.infinity_polling()
