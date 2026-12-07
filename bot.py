@@ -183,7 +183,7 @@ def init_db():
 
 db = init_db()
 
-# ================= HÀM DỌN DẸP TIN NHẮN PHỤ & TIN NHẮC CŨ =================
+# ================= HÀM DỌN DẸP RIÊNG TIN NHẮC LẶP LẠI =================
 def get_state(key, default=""):
     c = db.cursor()
     c.execute("SELECT value FROM bot_state WHERE key=?", (key,))
@@ -196,7 +196,7 @@ def set_state(key, value):
     db.commit()
 
 def send_and_replace_reminder(state_key, text):
-    """Xóa tin nhắn nhắc cũ trước khi gửi tin nhắn nhắc mới để nhóm luôn gọn."""
+    """Chỉ xóa đúng tin nhắc nhở lặp lại trước đó, tuyệt đối không đụng tới thẻ phiếu giao việc."""
     old_msg_id = get_state(state_key)
     if old_msg_id and old_msg_id.isdigit():
         try:
@@ -221,7 +221,7 @@ def add_temp_msg_id(task_id, msg_id):
     db.commit()
 
 def cleanup_temp_msgs(chat_id, task_id):
-    """Tự động xóa toàn bộ tin nhắn trung gian (yêu cầu nghiệm thu, nhắc thiếu ảnh/GPS) của phiếu."""
+    """Chỉ xóa các tin nhắn phụ trung gian (yêu cầu gửi ảnh/GPS) sau khi phiếu đã hoàn thành."""
     c = db.cursor()
     c.execute("SELECT temp_msg_ids FROM tasks WHERE id=?", (task_id,))
     row = c.fetchone()
@@ -237,7 +237,6 @@ def cleanup_temp_msgs(chat_id, task_id):
 
 # ================= TRỢ LÝ KỸ THUẬT GEMINI CÓ TỰ ĐỘNG DỰ PHÒNG (/hoi) =================
 def format_gemini_reply(raw_text):
-    """Chuyển markdown cơ bản sang HTML an toàn cho Telegram."""
     safe = (
         raw_text.replace("&", "&amp;")
         .replace("<", "&lt;")
@@ -292,7 +291,6 @@ def ask_gemini_with_fallback(prompt_text, image_bytes=None, mime_type="image/jpe
 
     for idx, model_name in enumerate(models_to_try):
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={GEMINI_API_KEY}"
-        # Model đầu tiên chờ tối đa 16s; nếu quá tải/chậm sẽ nhảy ngay sang model dự phòng nhanh hơn
         timeout_sec = 16 if idx == 0 else 25
         try:
             res = requests.post(url, json=payload, timeout=timeout_sec)
@@ -301,7 +299,6 @@ def ask_gemini_with_fallback(prompt_text, image_bytes=None, mime_type="image/jpe
             if res.status_code != 200:
                 err_msg = data.get("error", {}).get("message", f"HTTP {res.status_code}")
                 last_error = f"{model_name}: {err_msg}"
-                # Nếu quá tải (503/429), hết hỗ trợ (404/400) -> tự động thử model tiếp theo
                 if res.status_code in (400, 404, 429, 500, 503):
                     print(f"[Gemini Fallback] {model_name} lỗi ({res.status_code}), chuyển sang model dự phòng...")
                     continue
@@ -384,7 +381,7 @@ def build_inventory_menu(page=0, per_page=10, force_sync=False):
     text = f"📦 <b>DANH MỤC KHO HÀNG QNC (ĐỒNG BỘ GOOGLE SHEETS)</b>\nTrang {page + 1}/{total_pages} — <i>Bấm chọn mã sản phẩm để xem tồn kho & giá:</i>"
     return text, markup
 
-# ================= GIAO DIỆN THẺ GIAO VIỆC =================
+# ================= GIAO DIỆN THẺ GIAO VIỆC (LUÔN GIỮ NGUYÊN TRÊN NHÓM) =================
 def build_task_text(task_id):
     c = db.cursor()
     c.execute(
@@ -1523,7 +1520,7 @@ def end_of_day_report():
         f"• Máy bảo hành chưa trả: <b>{pending_bh}</b> (gõ <code>/checkbh</code> để xem)\n"
         f"Anh em kiểm tra và bàn giao lại trước khi nghỉ nhé!"
     )
-    send_and_replace_reminder("last_eod_msg_id", msg)
+    bot.send_message(GROUP_CHAT_ID, msg)
 
 scheduler.start()
 
@@ -1542,5 +1539,5 @@ def keep_alive():
 
 threading.Thread(target=keep_alive, daemon=True).start()
 
-print("Bot điều hành công ty QNC (AI Fallback chống nghẽn + Nhắc 1 tiếng/lần + Tự xóa tin nhắc cũ) đang chạy...")
+print("Bot điều hành công ty QNC (Giữ nguyên phiếu giao việc - Chỉ xóa tin nhắc lặp) đang chạy...")
 bot.infinity_polling()
